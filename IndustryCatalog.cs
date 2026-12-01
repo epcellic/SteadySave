@@ -87,6 +87,15 @@ internal static class IndustryCatalog
         .SelectMany(product => product.Executables.Select(name => (name, product)))
         .ToDictionary(item => item.name, item => item.product, StringComparer.OrdinalIgnoreCase);
 
+    private static readonly HashSet<string> SystemImages = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer.exe", "FileExplorer.exe", "ShellExperienceHost.exe", "StartMenuExperienceHost.exe",
+        "SearchHost.exe", "SearchApp.exe", "SearchUI.exe", "ApplicationFrameHost.exe", "SystemSettings.exe",
+        "Taskmgr.exe", "dwm.exe", "sihost.exe", "svchost.exe", "RuntimeBroker.exe"
+    };
+
+    internal static bool IsSystemProgram(string path) => SystemImages.Contains(Path.GetFileName(path));
+
     private static readonly string[] VendorFolders =
     [
         "Autodesk", "Siemens", "Siemens PLM Software", "Rockwell Software", "Rockwell Automation",
@@ -181,7 +190,7 @@ internal static class IndustryCatalog
 
         foreach (var app in configured)
         {
-            if (items.ContainsKey(app.ExePath))
+            if (IsSystemProgram(app.ExePath) || items.ContainsKey(app.ExePath))
                 continue;
             var product = MatchImage(app.ExePath);
             string name = product?.Name ?? (string.IsNullOrWhiteSpace(app.Name)

@@ -40,19 +40,19 @@ internal static class Theme
         return path;
     }
 
-    internal static void Switch(Graphics g, Rectangle bounds, double value, bool enabled, bool dark = false)
+    internal static void Switch(Graphics g, Rectangle bounds, double value, bool enabled)
     {
+        SmoothingMode previous = g.SmoothingMode;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        Color off = dark ? Color.FromArgb(89, 122, 115) : Color.FromArgb(200, 216, 213);
-        Color on = dark ? Color.FromArgb(40, 191, 148) : Accent;
         using var track = Round(bounds, bounds.Height / 2f);
-        using var trackBrush = new SolidBrush(enabled ? Mix(off, on, value) : Line);
+        using var trackBrush = new SolidBrush(enabled ? Mix(Color.FromArgb(200, 216, 213), Accent, value) : Line);
         g.FillPath(trackBrush, track);
         float padding = bounds.Height / 7f;
         float diameter = bounds.Height - 2 * padding;
         float left = bounds.Left + padding + (bounds.Width - diameter - 2 * padding) * (float)value;
         using var thumb = new SolidBrush(enabled ? Color.White : Color.FromArgb(248, 251, 250));
         g.FillEllipse(thumb, left, bounds.Top + padding, diameter, diameter);
+        g.SmoothingMode = previous;
     }
 }
 
@@ -68,7 +68,8 @@ internal sealed class SlidingSwitch : CheckBox
         Text = label;
         AccessibleName = label;
         DoubleBuffered = true;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.Opaque | ControlStyles.ResizeRedraw, true);
         AutoSize = false;
         Margin = Padding.Empty;
         Cursor = Cursors.Hand;
@@ -103,13 +104,18 @@ internal sealed class SlidingSwitch : CheckBox
 
     protected override void OnPaint(PaintEventArgs e)
     {
+        // The native CheckBox background is skipped for this owner-painted control.
+        // Clear every frame before writing text to the shared paint buffer.
+        using var background = new SolidBrush(BackColor);
+        e.Graphics.FillRectangle(background, ClientRectangle);
         int width = Theme.Px(38, DeviceDpi);
         int height = Theme.Px(21, DeviceDpi);
         var track = new Rectangle(ClientSize.Width - width - Theme.Px(4, DeviceDpi),
             (ClientSize.Height - height) / 2, width, height);
         var label = new Rectangle(0, 0, Math.Max(0, track.Left - Theme.Px(8, DeviceDpi)), ClientSize.Height);
         TextRenderer.DrawText(e.Graphics, Text, Font, label, Enabled ? ForeColor : Theme.Muted,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
+            TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
         Theme.Switch(e.Graphics, track, _position, Enabled);
         if (Focused && ShowFocusCues)
             ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(track, Theme.Px(3, DeviceDpi), Theme.Px(3, DeviceDpi)));

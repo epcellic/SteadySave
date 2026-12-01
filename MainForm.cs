@@ -305,7 +305,7 @@ internal sealed partial class MainForm : Form
         _scan = scan;
         _scanButton.Enabled = false;
         _processSummary.Text = "正在查找已安装和运行中的行业软件…";
-        var configured = _settings.Rules.Select(rule => new AppReference(rule.ExePath, rule.Name)).ToArray();
+        var configured = ManagedRules.Select(rule => new AppReference(rule.ExePath, rule.Name)).ToArray();
         try
         {
             _apps = await Task.Run(() => IndustryCatalog.Scan(configured, scan.Token), scan.Token);
@@ -337,7 +337,7 @@ internal sealed partial class MainForm : Form
     private void MergeConfiguredApps()
     {
         var items = _apps.ToDictionary(app => app.ExePath, StringComparer.OrdinalIgnoreCase);
-        foreach (var rule in _settings.Rules)
+        foreach (var rule in ManagedRules)
         {
             if (!items.ContainsKey(rule.ExePath))
                 items.Add(rule.ExePath, new IndustryApp(DisplayName(rule), "已添加", rule.ExePath, File.Exists(rule.ExePath)));
@@ -355,7 +355,7 @@ internal sealed partial class MainForm : Form
         if (chooser.ShowDialog(this) != DialogResult.OK)
             return;
         string path = chooser.FileName;
-        if (path.StartsWith(@"\\", StringComparison.Ordinal) ||
+        if (path.StartsWith(@"\\", StringComparison.Ordinal) || IndustryCatalog.IsSystemProgram(path) ||
             string.Equals(path, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
         {
             UpdateStatus("请选择本机行业软件的主程序。");

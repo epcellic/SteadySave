@@ -60,6 +60,7 @@ internal sealed class SaveOrb : PassiveWindow
     private int _diameter;
     private DockEdge _edge;
     private Bitmap? _icon;
+    private string? _appName;
     private double? _progress;
 
     internal SaveOrb(AppSettings settings, Action save, Action persist, Action showSettings)
@@ -123,9 +124,10 @@ internal sealed class SaveOrb : PassiveWindow
     internal void SetDisplay(Bitmap? icon, string? name, double? progress)
     {
         bool iconChanged = !ReferenceEquals(_icon, icon);
-        if (iconChanged)
+        _icon = icon;
+        if (!string.Equals(_appName, name, StringComparison.Ordinal))
         {
-            _icon = icon;
+            _appName = name;
             _hint.SetToolTip(this, name is null ? "发送 Ctrl+S · 可拖到屏幕边缘" : $"{name} · 点击发送 Ctrl+S");
         }
         bool progressChanged = progress.HasValue != _progress.HasValue ||

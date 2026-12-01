@@ -11,6 +11,8 @@ internal sealed partial class MainForm
     private readonly SaveCadence _cadence = new();
     private readonly AppIconCache _icons = new();
     private readonly Dictionary<nint, DialogProbe> _dialogProbes = new();
+    private Icon _windowArtwork = null!;
+    private Icon _trayArtwork = null!;
     private SaveOrb _floating = null!;
     private StatusPopup _notice = null!;
     private NotifyIcon _tray = null!;
@@ -29,6 +31,8 @@ internal sealed partial class MainForm
 
     private void InitializeRuntime()
     {
+        _windowArtwork = LoadArtwork(SystemInformation.IconSize);
+        Icon = _windowArtwork;
         _ = Handle;
         _notice = new StatusPopup();
         _floating = new SaveOrb(_settings, SaveActiveWindow, SaveSettings, ShowFromTray);
@@ -48,15 +52,23 @@ internal sealed partial class MainForm
             _exiting = true;
             Close();
         });
+        _trayArtwork = LoadArtwork(SystemInformation.SmallIconSize);
         _tray = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = _trayArtwork,
             Text = "Ctrl+S 保存助手",
             ContextMenuStrip = trayMenu,
             Visible = true
         };
         _tray.DoubleClick += (_, _) => ShowFromTray();
         Shown += (_, _) => ApplySettings();
+    }
+
+    private static Icon LoadArtwork(Size size)
+    {
+        using var resource = typeof(MainForm).Assembly.GetManifestResourceStream("SteadySave.ico")
+            ?? throw new InvalidOperationException("缺少 SteadySave 图标资源。");
+        return new Icon(resource, size);
     }
 
     private void ShowFromTray()
@@ -83,7 +95,7 @@ internal sealed partial class MainForm
     {
         if (_cadence.Configure(_settings.Enabled, _settings.IntervalMinutes, _settings.CountdownSeconds))
             CancelCountdown();
-        _saveTimer.Enabled = _settings.Enabled && _settings.Rules.Any(rule => rule.AutoSave);
+        _saveTimer.Enabled = _settings.Enabled && ManagedRules.Any(rule => rule.AutoSave);
         if (!_saveTimer.Enabled)
             CancelCountdown();
         _floating.ApplySettings();
@@ -134,8 +146,20 @@ internal sealed partial class MainForm
             _focusedPid = pid;
             _focusedProcess = pid > 0 && pid != Environment.ProcessId ? ProcessCatalog.Find(pid) : null;
         }
-        if (_focusedProcess?.ExePath is { } path && NativeDesktop.IsUsableWindow(window))
-            _lastWindow = new SaveTarget(window, pid, path, ProcessLabel(_focusedProcess));
+        if (pid == Environment.ProcessId)
+            return;
+
+        if (_focusedProcess?.ExePath is { } path && ManagedProgramName(path) is { } name)
+        {
+            if (NativeDesktop.IsUsableWindow(window))
+                _lastWindow = new SaveTarget(window, pid, path, name);
+            else if (_lastWindow?.Pid != pid)
+                _lastWindow = null;
+        }
+        else
+        {
+            _lastWindow = null;
+        }
     }
 
     private void OnDesktopTick()
@@ -150,7 +174,7 @@ internal sealed partial class MainForm
 
     private void RefreshRunningApps()
     {
-        var autoSave = _settings.Rules.Where(rule => rule.AutoSave)
+        var autoSave = ManagedRules.Where(rule => rule.AutoSave)
             .Select(rule => rule.ExePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var matching = ProcessCatalog.ScanPaths(autoSave.Concat(ListedPaths()));
         long now = Environment.TickCount64;
@@ -163,12 +187,14 @@ internal sealed partial class MainForm
     private void UpdateOrb(long now)
     {
         string? path = _focusedProcess?.ExePath;
-        string? name = _focusedProcess is null ? null : ProcessLabel(_focusedProcess);
+        string? name = ManagedProgramName(path);
         if (_focusedPid == Environment.ProcessId && _lastWindow is { } previous)
         {
             path = previous.ExePath;
             name = previous.Name;
         }
+        if (name is null)
+            path = null;
         _floating.SetDisplay(_settings.ShowFloating ? _icons.Find(path) : null, name, _cadence.Progress(path, now));
         _floating.Peek(_countdownShown || now < _holdOrbUntil);
     }
@@ -208,9 +234,9 @@ internal sealed partial class MainForm
         if (pid <= 0 || pid == Environment.ProcessId || !NativeDesktop.IsUsableWindow(window))
             return null;
         var process = _focusedProcess?.Pid == pid ? _focusedProcess : ProcessCatalog.Find(pid);
-        if (process?.ExePath is not { } path || RuleFor(path)?.AutoSave != true)
+        if (process?.ExePath is not { } path || RuleFor(path) is not { AutoSave: true } rule)
             return null;
-        return new SaveTarget(window, pid, path, ProcessLabel(process));
+        return new SaveTarget(window, pid, path, DisplayName(rule));
     }
 
     private void SaveForegroundIfAllowed()
@@ -221,6 +247,7 @@ internal sealed partial class MainForm
 
     private void SaveActiveWindow()
     {
+        CaptureForeground();
         nint window = NativeDesktop.Foreground;
         int pid = NativeDesktop.OwnerPid(window);
         if (pid == Environment.ProcessId && _lastWindow is { } previous &&
@@ -233,8 +260,8 @@ internal sealed partial class MainForm
         }
 
         var process = pid > 0 && pid != Environment.ProcessId ? ProcessCatalog.Find(pid) : null;
-        if (process is null)
-            SetNotice("未发送 Ctrl+S。请先切到要保存的工程窗口。");
+        if (process is null || ManagedProgramName(process.ExePath) is null)
+            SetNotice("请切到行业软件的工作窗口，或先在「进程与规则」添加主程序。", attention: true);
         else
             SendSave(window, process);
     }
@@ -250,7 +277,11 @@ internal sealed partial class MainForm
             SetNotice("未发送 Ctrl+S。目标窗口已变化。", attention: true);
             return;
         }
-        string name = ProcessLabel(current);
+        if (ManagedProgramName(current.ExePath) is not { } name)
+        {
+            SetNotice("请切到已识别或已添加的行业软件。", attention: true);
+            return;
+        }
         bool sent = NativeDesktop.TrySendSave(window, out string notice);
         if (!sent)
         {
@@ -270,9 +301,15 @@ internal sealed partial class MainForm
         _dialogProbes[window] = new DialogProbe(process.Pid, name, now + 3400);
     }
 
-    private string ProcessLabel(ProcessEntry entry) => entry.ExePath is { } path
-        ? IndustryCatalog.ProductName(path) ?? (RuleFor(path) is { } rule ? DisplayName(rule) : Path.GetFileNameWithoutExtension(path))
-        : entry.Name;
+    private string? ManagedProgramName(string? path)
+    {
+        if (path is null || IndustryCatalog.IsSystemProgram(path))
+            return null;
+        if (RuleFor(path) is { } rule)
+            return DisplayName(rule);
+        return IndustryCatalog.ProductName(path) ??
+            _apps.FirstOrDefault(app => string.Equals(app.ExePath, path, StringComparison.OrdinalIgnoreCase))?.Name;
+    }
 
     private void CheckSaveDialogs(long now)
     {
@@ -337,8 +374,10 @@ internal sealed partial class MainForm
         }
     }
 
-    private AppRule? RuleFor(string? path) => _settings.Rules.Find(rule =>
-        string.Equals(rule.ExePath, path, StringComparison.OrdinalIgnoreCase));
+    private IEnumerable<AppRule> ManagedRules => _settings.Rules.Where(rule => !IndustryCatalog.IsSystemProgram(rule.ExePath));
+
+    private AppRule? RuleFor(string? path) => path is null || IndustryCatalog.IsSystemProgram(path)
+        ? null : _settings.Rules.Find(rule => string.Equals(rule.ExePath, path, StringComparison.OrdinalIgnoreCase));
 
     private void OnRisk(RiskSignal signal)
     {
@@ -347,7 +386,7 @@ internal sealed partial class MainForm
         var target = signal.ProcessId is int pid ? ProcessCatalog.Find(pid) : null;
         var rule = target is not null
             ? RuleFor(target.ExePath)
-            : _settings.Rules.Find(candidate => candidate.GuardClose &&
+            : ManagedRules.FirstOrDefault(candidate => candidate.GuardClose &&
                 !string.IsNullOrEmpty(signal.ImageName) &&
                 string.Equals(Path.GetFileName(candidate.ExePath), signal.ImageName, StringComparison.OrdinalIgnoreCase));
         if (rule?.GuardClose != true)
@@ -424,7 +463,7 @@ internal sealed partial class MainForm
 
     private IReadOnlyList<ProcessEntry> RunningRules(bool includeAutoSave = false)
     {
-        var paths = _settings.Rules.Where(rule => rule.GuardShutdown || (includeAutoSave && rule.AutoSave))
+        var paths = ManagedRules.Where(rule => rule.GuardShutdown || (includeAutoSave && rule.AutoSave))
             .Select(rule => rule.ExePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (paths.Count == 0)
             return [];
@@ -572,6 +611,8 @@ internal sealed partial class MainForm
         _tray.ContextMenuStrip?.Dispose();
         _tray.Dispose();
         base.OnFormClosed(e);
+        _trayArtwork.Dispose();
+        _windowArtwork.Dispose();
     }
 
     private sealed record DialogProbe(int Pid, string Name, long Until);
