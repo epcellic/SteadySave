@@ -13,18 +13,19 @@ internal sealed class SaveCadence
 
     private sealed record Preview(SaveTarget Target, long Deadline);
 
-    internal bool Configure(bool enabled, int intervalMinutes, int countdownSeconds)
+    internal bool Configure(bool enabled, int intervalSeconds, int countdownSeconds)
     {
-        long period = intervalMinutes * 60_000L;
+        long period = SaveInterval.LimitSeconds(intervalSeconds) * 1000L;
+        int lead = Math.Clamp(countdownSeconds, 0, SaveInterval.CountdownLimit(intervalSeconds)) * 1000;
         bool reset = _enabled != enabled || _period != period;
         if (reset)
             _deadlines.Clear();
-        bool cancelPreview = reset || _lead != countdownSeconds * 1000;
+        bool cancelPreview = reset || _lead != lead;
         if (cancelPreview)
             _preview = null;
         _enabled = enabled;
         _period = period;
-        _lead = countdownSeconds * 1000;
+        _lead = lead;
         return cancelPreview;
     }
 

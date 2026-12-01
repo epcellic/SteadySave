@@ -117,8 +117,7 @@ internal sealed partial class MainForm : Form
         var schedule = Card("定时保存");
         schedule.Margin = new Padding(0, 0, 8, 0);
         AddSwitch(schedule, "启用自动保存", _settings.Enabled, value => _settings.Enabled = value);
-        AddNumeric(schedule, "保存间隔", "分钟", 1, 1440, _settings.IntervalMinutes, value => _settings.IntervalMinutes = value);
-        AddNumeric(schedule, "提前倒计时", "秒", 0, 10, _settings.CountdownSeconds, value => _settings.CountdownSeconds = value);
+        AddScheduleEditors(schedule);
         AddNote(schedule, "前台软件到期时发送 Ctrl+S。\n后台软件到期后，切回时再提示保存。\n倒计时设为 0 可关闭。");
         var send = MakeButton("立即发送 Ctrl+S", 190, primary: true);
         send.Margin = new Padding(0, 8, 0, 0);
@@ -161,31 +160,102 @@ internal sealed partial class MainForm : Form
     private void AddNumeric(TableLayoutPanel card, string label, string unit, int min, int max, int value,
         Action<int> change)
     {
-        var row = new TableLayoutPanel { ColumnCount = 3, RowCount = 1, Dock = DockStyle.Fill, Margin = Padding.Empty };
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62));
-        row.Controls.Add(new Label
-        {
-            Text = label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty
-        }, 0, 0);
-        var number = new NumericUpDown
-        {
-            AccessibleName = $"{label}（{unit}）", Name = label, Minimum = min, Maximum = max,
-            Value = Math.Clamp(value, min, max), TextAlign = HorizontalAlignment.Center,
-            Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 0, 7, 0)
-        };
+        var number = MakeNumberEditor(label, unit, min, max, value);
+        AddQuantityRow(card, label, number, UnitLabel(unit));
         number.ValueChanged += (_, _) =>
         {
             change((int)number.Value);
             CommitSettings();
         };
-        row.Controls.Add(number, 1, 0);
+    }
+
+    private void AddScheduleEditors(TableLayoutPanel card)
+    {
+        const string intervalLabel = "保存间隔";
+        const string countdownLabel = "提前倒计时";
+        DurationUnit display = _settings.IntervalUnit;
+        var amount = MakeNumberEditor(intervalLabel, "", SaveInterval.MinimumAmount(display),
+            SaveInterval.MaximumAmount(display), _settings.IntervalSeconds / SaveInterval.SecondsPerUnit(display));
+        var unit = new ComboBox
+        {
+            Name = "保存间隔单位", AccessibleName = "保存间隔单位", DropDownStyle = ComboBoxStyle.DropDownList,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 0, 3, 0)
+        };
+        unit.Items.AddRange(["秒", "分钟", "小时"]);
+        unit.SelectedIndex = (int)display;
+        AddQuantityRow(card, intervalLabel, amount, unit);
+
+        var countdown = MakeNumberEditor(countdownLabel, "秒", 0,
+            SaveInterval.CountdownLimit(_settings.IntervalSeconds), _settings.CountdownSeconds);
+        AddQuantityRow(card, countdownLabel, countdown, UnitLabel("秒"));
+
+        bool updating = false;
+        void ChangeInterval()
+        {
+            if (updating || unit.SelectedIndex < 0)
+                return;
+            updating = true;
+            try
+            {
+                display = (DurationUnit)unit.SelectedIndex;
+                int minimum = SaveInterval.MinimumAmount(display);
+                int maximum = SaveInterval.MaximumAmount(display);
+                int requested = Math.Clamp((int)amount.Value, minimum, maximum);
+                amount.Minimum = minimum;
+                amount.Maximum = maximum;
+                amount.Value = requested;
+                _settings.IntervalUnit = display;
+                _settings.IntervalSeconds = requested * SaveInterval.SecondsPerUnit(display);
+
+                int countdownLimit = SaveInterval.CountdownLimit(_settings.IntervalSeconds);
+                _settings.CountdownSeconds = Math.Min(_settings.CountdownSeconds, countdownLimit);
+                countdown.Maximum = countdownLimit;
+                countdown.Value = _settings.CountdownSeconds;
+            }
+            finally
+            {
+                updating = false;
+            }
+            CommitSettings();
+        }
+
+        amount.ValueChanged += (_, _) => ChangeInterval();
+        unit.SelectedIndexChanged += (_, _) => ChangeInterval();
+        countdown.ValueChanged += (_, _) =>
+        {
+            if (updating)
+                return;
+            _settings.CountdownSeconds = (int)countdown.Value;
+            CommitSettings();
+        };
+    }
+
+    private static NumericUpDown MakeNumberEditor(string label, string unit, int min, int max, int value) => new()
+    {
+        AccessibleName = unit.Length == 0 ? label : $"{label}（{unit}）",
+        Name = label, Minimum = min, Maximum = max,
+        Value = Math.Clamp(value, min, max), TextAlign = HorizontalAlignment.Center,
+        Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 0, 7, 0)
+    };
+
+    private static Label UnitLabel(string unit) => new()
+    {
+        Text = unit, ForeColor = Theme.Muted, Anchor = AnchorStyles.Left, AutoSize = true,
+        TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 0, 3, 0)
+    };
+
+    private static void AddQuantityRow(TableLayoutPanel card, string label, NumericUpDown number, Control unit)
+    {
+        var row = new TableLayoutPanel { ColumnCount = 3, RowCount = 1, Dock = DockStyle.Fill, Margin = Padding.Empty };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 91));
         row.Controls.Add(new Label
         {
-            Text = unit, ForeColor = Theme.Muted, Anchor = AnchorStyles.Left, AutoSize = true,
-            TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 0, 3, 0)
-        }, 2, 0);
+            Text = label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty
+        }, 0, 0);
+        row.Controls.Add(number, 1, 0);
+        row.Controls.Add(unit, 2, 0);
         AddRow(card, row, 43);
     }
 

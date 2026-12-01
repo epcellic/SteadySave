@@ -228,6 +228,10 @@ internal sealed class SaveOrb : PassiveWindow
         {
             _save();
         }
+        else
+        {
+            Aim(1);
+        }
     }
 
     protected override void OnMouseCaptureChanged(EventArgs e)
@@ -323,7 +327,9 @@ internal sealed class SaveOrb : PassiveWindow
 
     private void SetVisibleShape()
     {
-        int depth = (int)Math.Round((_diameter - Theme.Px(13, DeviceDpi)) * (1 - _revealed));
+        int minimumVisible = Math.Min(Theme.Px(22, DeviceDpi), _diameter);
+        int visibleAtEdge = Math.Clamp((int)Math.Round(_diameter * .46), minimumVisible, _diameter);
+        int depth = (int)Math.Round((_diameter - visibleAtEdge) * (1 - _revealed));
         Point translated = _edge switch
         {
             DockEdge.Left => _position with { X = _position.X - depth },
@@ -378,7 +384,7 @@ internal sealed class SaveOrb : PassiveWindow
 
         if (_revealed < .35 && !_dragging)
         {
-            DrawDockMark(g);
+            DrawDockBadge(g);
             return;
         }
 
@@ -401,16 +407,18 @@ internal sealed class SaveOrb : PassiveWindow
         }
     }
 
-    private void DrawDockMark(Graphics g)
+    private void DrawDockBadge(Graphics g)
     {
         float x = _visibleScreen.Left - Left + _visibleScreen.Width / 2f;
         float y = _visibleScreen.Top - Top + _visibleScreen.Height / 2f;
-        using var pen = new Pen(Theme.Mint, Math.Max(2, Theme.Px(2, DeviceDpi))) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        float span = Theme.Px(6, DeviceDpi);
-        if (_edge is DockEdge.Left or DockEdge.Right)
-            g.DrawLine(pen, x, y - span, x, y + span);
+        float diameter = Math.Min(Theme.Px(30, DeviceDpi), Math.Min(_visibleScreen.Width, _visibleScreen.Height) * .68f);
+        var badge = new RectangleF(x - diameter / 2, y - diameter / 2, diameter, diameter);
+        using var disc = new SolidBrush(Color.FromArgb(241, 250, 247));
+        g.FillEllipse(disc, badge);
+        if (_icon is not null)
+            g.DrawImage(_icon, RectangleF.Inflate(badge, -diameter * .16f, -diameter * .16f));
         else
-            g.DrawLine(pen, x - span, y, x + span, y);
+            DrawSave(g, badge);
     }
 
     internal static void DrawCheck(Graphics g, RectangleF area, Color color, double progress)

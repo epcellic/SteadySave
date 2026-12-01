@@ -93,7 +93,7 @@ internal sealed partial class MainForm
 
     private void ApplySettings()
     {
-        if (_cadence.Configure(_settings.Enabled, _settings.IntervalMinutes, _settings.CountdownSeconds))
+        if (_cadence.Configure(_settings.Enabled, _settings.IntervalSeconds, _settings.CountdownSeconds))
             CancelCountdown();
         _saveTimer.Enabled = _settings.Enabled && ManagedRules.Any(rule => rule.AutoSave);
         if (!_saveTimer.Enabled)

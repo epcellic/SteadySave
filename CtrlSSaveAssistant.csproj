@@ -9,7 +9,7 @@
     <AssemblyName>CtrlS-Save-Assistant</AssemblyName>
     <ApplicationIcon>SteadySave.ico</ApplicationIcon>
     <Product>Ctrl+S 保存助手</Product>
-    <Version>0.2.1</Version>
+    <Version>0.2.2</Version>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="SteadySave.ico" LogicalName="SteadySave.ico" />
