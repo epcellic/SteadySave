@@ -55,6 +55,8 @@ $request.ExitCode
 ```powershell
 dotnet publish .\CtrlSSaveAssistant.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish
 ```
+<img width="538" height="358" alt="image" src="https://github.com/user-attachments/assets/56cc3ba9-02fe-4f44-9b0a-7535e9cbefd6" />
+<img width="1271" height="761" alt="image" src="https://github.com/user-attachments/assets/0a4ce39e-110e-4af0-999f-2d3aaf02240a" />
 
 ## 开源参考
 
