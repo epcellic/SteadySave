@@ -2,14 +2,7 @@ namespace CtrlSSaveAssistant;
 
 internal sealed partial class MainForm : Form
 {
-    private const int StatusColumn = 2;
-    private const int AutoSaveColumn = 3;
-    private const int GuardCloseColumn = 4;
-    private const int GuardShutdownColumn = 5;
-    private const int PathColumn = 6;
-
     private readonly Panel _pageHost = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
-    private readonly RulesGrid _processGrid = new();
     private readonly TextBox _processSearch = new();
     private readonly Label _processSummary = new();
     private readonly Label _activityStatus = new();
@@ -24,7 +17,7 @@ internal sealed partial class MainForm : Form
     private CancellationTokenSource? _scan;
     private bool _appsPageShown;
     private bool _scanned;
-    private bool _rendering;
+
 
     public MainForm(AppSettings settings)
     {
@@ -118,7 +111,7 @@ internal sealed partial class MainForm : Form
         schedule.Margin = new Padding(0, 0, 8, 0);
         AddSwitch(schedule, "启用自动保存", _settings.Enabled, value => _settings.Enabled = value);
         AddScheduleEditors(schedule);
-        AddNote(schedule, "前台软件到期时发送 Ctrl+S。\n后台软件到期后，切回时再提示保存。\n倒计时设为 0 可关闭。");
+        AddNote(schedule, "仅向当前聚焦且已启用的窗口发送 Ctrl+S。\n切换窗口后重新计时。倒计时设为 0 可关闭。");
         var send = MakeButton("立即发送 Ctrl+S", 190, primary: true);
         send.Margin = new Padding(0, 8, 0, 0);
         send.Anchor = AnchorStyles.Left | AnchorStyles.Top;
@@ -259,288 +252,6 @@ internal sealed partial class MainForm : Form
         AddRow(card, row, 43);
     }
 
-    private Control BuildProcessPage()
-    {
-        var page = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
-            Padding = new Padding(27, 22, 27, 13), Margin = Padding.Empty
-        };
-        page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 41));
-        page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-        page.Controls.Add(Heading("行业软件", 22), 0, 0);
-
-        var searchLine = new TableLayoutPanel
-        {
-            ColumnCount = 3, RowCount = 1, Dock = DockStyle.Fill, Margin = Padding.Empty
-        };
-        searchLine.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        searchLine.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 136));
-        searchLine.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
-        _processSearch.PlaceholderText = "搜索软件、类别、PID 或路径";
-        _processSearch.AccessibleName = "搜索行业软件";
-        _processSearch.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        _processSearch.Margin = new Padding(0, 0, 12, 0);
-        _processSearch.TextChanged += (_, _) => RenderAppGrid();
-        searchLine.Controls.Add(_processSearch, 0, 0);
-        var addButton = MakeButton("添加主程序", 108);
-        addButton.Dock = DockStyle.Fill;
-        addButton.Margin = new Padding(0, 5, 7, 5);
-        addButton.Click += (_, _) => AddExecutableRule();
-        searchLine.Controls.Add(addButton, 1, 0);
-        _scanButton = MakeButton("重新扫描", 108, primary: true);
-        _scanButton.Dock = DockStyle.Fill;
-        _scanButton.Margin = new Padding(0, 5, 0, 5);
-        _scanButton.Click += (_, _) => RefreshProcessList();
-        searchLine.Controls.Add(_scanButton, 2, 0);
-        page.Controls.Add(searchLine, 0, 1);
-
-        var hint = new Label
-        {
-            Text = "同一主程序的多个实例共用规则。强制关闭拦截适用于经助手提交的关闭请求。",
-            ForeColor = Theme.Muted, Dock = DockStyle.Fill, Margin = Padding.Empty,
-            TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true
-        };
-        page.Controls.Add(hint, 0, 2);
-        ConfigureGrid();
-        page.Controls.Add(_processGrid, 0, 3);
-        _processSummary.Text = "等待扫描本机行业软件";
-        _processSummary.Dock = DockStyle.Fill;
-        _processSummary.Margin = Padding.Empty;
-        _processSummary.ForeColor = Theme.Muted;
-        _processSummary.TextAlign = ContentAlignment.MiddleLeft;
-        page.Controls.Add(_processSummary, 0, 4);
-        return page;
-    }
-
-    private void ConfigureGrid()
-    {
-        _processGrid.Dock = DockStyle.Fill;
-        _processGrid.Margin = Padding.Empty;
-        _processGrid.BackgroundColor = Theme.Surface;
-        _processGrid.GridColor = Theme.Line;
-        _processGrid.BorderStyle = BorderStyle.None;
-        _processGrid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
-        _processGrid.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
-        _processGrid.ColumnHeadersHeight = 37;
-        _processGrid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
-        _processGrid.EnableHeadersVisualStyles = false;
-        _processGrid.ColumnHeadersDefaultCellStyle.BackColor = Theme.Selected;
-        _processGrid.ColumnHeadersDefaultCellStyle.ForeColor = Theme.Ink;
-        _processGrid.ColumnHeadersDefaultCellStyle.Font = new Font("Microsoft YaHei UI", 9, FontStyle.Bold);
-        _processGrid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
-        _processGrid.ColumnHeadersDefaultCellStyle.Padding = new Padding(4, 0, 3, 0);
-        _processGrid.DefaultCellStyle.ForeColor = Theme.Ink;
-        _processGrid.DefaultCellStyle.Padding = new Padding(7, 0, 5, 0);
-        _processGrid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(232, 246, 241);
-        _processGrid.DefaultCellStyle.SelectionForeColor = Theme.Ink;
-        _processGrid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(247, 251, 250);
-        _processGrid.RowTemplate.Height = 35;
-        _processGrid.RowHeadersVisible = false;
-        _processGrid.MultiSelect = false;
-        _processGrid.SelectionMode = DataGridViewSelectionMode.CellSelect;
-        _processGrid.AllowUserToAddRows = false;
-        _processGrid.AllowUserToDeleteRows = false;
-        _processGrid.AllowUserToResizeRows = false;
-        _processGrid.AutoGenerateColumns = false;
-        _processGrid.AccessibleName = "本机行业软件与保存规则";
-
-        _processGrid.Columns.Add(TextColumn("软件", 186));
-        _processGrid.Columns.Add(TextColumn("类别", 120));
-        _processGrid.Columns.Add(TextColumn("状态", 107));
-        _processGrid.Columns.Add(RuleColumn("自动保存", "后台到期后等待切回，保存时向当前工作窗口发送 Ctrl+S。", 105));
-        _processGrid.Columns.Add(RuleColumn("强制关闭拦截", "经助手提交的关闭请求需人工确认。", 147));
-        _processGrid.Columns.Add(RuleColumn("关机拦截", "收到 Windows 关机或重启通知时尝试暂缓。", 106));
-        var path = TextColumn("主程序路径", 165);
-        path.MinimumWidth = 120;
-        path.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-        _processGrid.Columns.Add(path);
-        _processGrid.CurrentCellDirtyStateChanged += (_, _) =>
-        {
-            if (_processGrid.IsCurrentCellDirty && _processGrid.CurrentCell is SwitchCell)
-                _processGrid.CommitEdit(DataGridViewDataErrorContexts.Commit);
-        };
-        _processGrid.CellValueChanged += ProcessRuleChanged;
-    }
-
-    private async void RefreshProcessList()
-    {
-        if (_scan is not null)
-            return;
-        using var scan = new CancellationTokenSource();
-        _scan = scan;
-        _scanButton.Enabled = false;
-        _processSummary.Text = "正在查找已安装和运行中的行业软件…";
-        var configured = ManagedRules.Select(rule => new AppReference(rule.ExePath, rule.Name)).ToArray();
-        try
-        {
-            _apps = await Task.Run(() => IndustryCatalog.Scan(configured, scan.Token), scan.Token);
-            if (IsDisposed || scan.IsCancellationRequested)
-                return;
-            _scanned = true;
-            MergeConfiguredApps();
-            RefreshRunningApps();
-            RenderAppGrid();
-        }
-        catch (OperationCanceledException) when (scan.IsCancellationRequested)
-        {
-            // Closing the assistant cancels the scan.
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or
-            System.ComponentModel.Win32Exception)
-        {
-            if (!IsDisposed)
-                _processSummary.Text = "扫描未完成。可以重新扫描或手动添加主程序。";
-        }
-        finally
-        {
-            _scan = null;
-            if (!IsDisposed)
-                _scanButton.Enabled = true;
-        }
-    }
-
-    private void MergeConfiguredApps()
-    {
-        var items = _apps.ToDictionary(app => app.ExePath, StringComparer.OrdinalIgnoreCase);
-        foreach (var rule in ManagedRules)
-        {
-            if (!items.ContainsKey(rule.ExePath))
-                items.Add(rule.ExePath, new IndustryApp(DisplayName(rule), "已添加", rule.ExePath, File.Exists(rule.ExePath)));
-        }
-        _apps = items.Values.OrderBy(app => app.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ThenBy(app => app.ExePath, StringComparer.OrdinalIgnoreCase).ToArray();
-    }
-
-    private void AddExecutableRule()
-    {
-        using var chooser = new OpenFileDialog
-        {
-            Title = "选择本机行业软件的主程序", Filter = "Windows 程序 (*.exe)|*.exe", CheckFileExists = true
-        };
-        if (chooser.ShowDialog(this) != DialogResult.OK)
-            return;
-        string path = chooser.FileName;
-        if (path.StartsWith(@"\\", StringComparison.Ordinal) || IndustryCatalog.IsSystemProgram(path) ||
-            string.Equals(path, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
-        {
-            UpdateStatus("请选择本机行业软件的主程序。");
-            return;
-        }
-        if (RuleFor(path) is null)
-        {
-            _settings.Rules.Add(new AppRule { ExePath = path, Name = IndustryCatalog.ProductName(path)
-                ?? Path.GetFileNameWithoutExtension(path) });
-            CommitSettings();
-        }
-        MergeConfiguredApps();
-        RefreshRunningApps();
-        _processSearch.Text = path;
-        RenderAppGrid();
-    }
-
-    private IEnumerable<string> ListedPaths() =>
-        _appsPageShown && Visible ? _apps.Select(app => app.ExePath) : [];
-
-    private void SetRunningApps(IReadOnlyList<ProcessEntry> processes, long now)
-    {
-        if (!_appsPageShown)
-            return;
-        _running = processes.Where(process => process.ExePath is not null)
-            .ToLookup(process => process.ExePath!, process => process.Pid, StringComparer.OrdinalIgnoreCase);
-        foreach (DataGridViewRow row in _processGrid.Rows)
-            if (row.Tag is IndustryApp app)
-                SetStatusCell(row, app, now);
-        UpdateAppSummary();
-    }
-
-    private void RenderAppGrid()
-    {
-        string search = _processSearch.Text.Trim();
-        long now = Environment.TickCount64;
-        _processGrid.SuspendLayout();
-        _rendering = true;
-        _processGrid.ResetMotions();
-        try
-        {
-            _processGrid.Rows.Clear();
-            foreach (var app in _apps.Where(app => Matches(app, search)))
-            {
-                var rule = RuleFor(app.ExePath);
-                int index = _processGrid.Rows.Add(app.Name, app.Category, "", rule?.AutoSave ?? false,
-                    rule?.GuardClose ?? false, rule?.GuardShutdown ?? false, app.ExePath);
-                var row = _processGrid.Rows[index];
-                row.Tag = app;
-                row.Cells[0].ToolTipText = app.Name;
-                row.Cells[1].ToolTipText = app.Category;
-                row.Cells[PathColumn].ToolTipText = app.ExePath;
-                SetStatusCell(row, app, now);
-            }
-            _processGrid.ClearSelection();
-        }
-        finally
-        {
-            _rendering = false;
-            _processGrid.ResumeLayout();
-        }
-        UpdateAppSummary();
-    }
-
-    private bool Matches(IndustryApp app, string search) => search.Length == 0 ||
-        app.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
-        app.Category.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
-        app.ExePath.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-        _running[app.ExePath].Any(pid => pid.ToString().Contains(search, StringComparison.Ordinal));
-
-    private void SetStatusCell(DataGridViewRow row, IndustryApp app, long now)
-    {
-        var pids = _running[app.ExePath];
-        int count = pids.Count();
-        var cell = row.Cells[StatusColumn];
-        string status = count == 0 ? (app.OnDisk ? "已安装" : "路径待检查") :
-            _cadence.IsDue(app.ExePath, now) ? "待保存" :
-            count == 1 ? "运行中" : $"运行 ×{count}";
-        if (!Equals(cell.Value, status))
-            cell.Value = status;
-        cell.ToolTipText = count == 0 ? "" : $"PID {string.Join("、", pids)}";
-    }
-
-    private void UpdateAppSummary()
-    {
-        if (_scan is not null && !_scanned || !_scanned && _apps.Count == 0)
-            return;
-        int runningCount = _apps.Count(app => _running.Contains(app.ExePath));
-        _processSummary.Text = _apps.Count == 0
-            ? "未找到可识别的行业软件。可用「添加主程序」补充。"
-            : $"共 {_apps.Count} 个主程序 · {runningCount} 个运行中 · 当前显示 {_processGrid.RowCount} 项";
-    }
-
-    private void ProcessRuleChanged(object? sender, DataGridViewCellEventArgs e)
-    {
-        if (_rendering || e.RowIndex < 0 || e.ColumnIndex is < AutoSaveColumn or > GuardShutdownColumn ||
-            _processGrid.Rows[e.RowIndex] is not { Tag: IndustryApp app } row ||
-            row.Cells[e.ColumnIndex].Value is not bool value)
-            return;
-        var rule = RuleFor(app.ExePath);
-        if (rule is null)
-        {
-            rule = new AppRule { ExePath = app.ExePath, Name = app.Name };
-            _settings.Rules.Add(rule);
-        }
-        switch (e.ColumnIndex)
-        {
-            case AutoSaveColumn: rule.AutoSave = value; break;
-            case GuardCloseColumn: rule.GuardClose = value; break;
-            case GuardShutdownColumn: rule.GuardShutdown = value; break;
-        }
-        _processGrid.Animate(e.ColumnIndex, e.RowIndex);
-        CommitSettings();
-    }
-
     private static TableLayoutPanel Card(string title)
     {
         var card = new TableLayoutPanel
@@ -590,23 +301,6 @@ internal sealed partial class MainForm : Form
         button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(23, 128, 104) : Theme.Selected;
         button.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(15, 91, 76) : Theme.Selected;
         return button;
-    }
-
-    private static DataGridViewTextBoxColumn TextColumn(string title, int width) => new()
-    {
-        HeaderText = title, Width = width, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable
-    };
-
-    private static DataGridViewColumn RuleColumn(string title, string help, int width)
-    {
-        var column = new DataGridViewColumn(new SwitchCell())
-        {
-            HeaderText = title, ToolTipText = help, Width = width,
-            SortMode = DataGridViewColumnSortMode.NotSortable,
-            DefaultCellStyle = new DataGridViewCellStyle { NullValue = false }
-        };
-        column.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
-        return column;
     }
 
     private void CommitSettings()

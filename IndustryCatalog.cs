@@ -6,87 +6,10 @@ using Microsoft.Win32;
 
 namespace CtrlSSaveAssistant;
 
-internal sealed record AppReference(string ExePath, string Name);
-internal sealed record IndustryApp(string Name, string Category, string ExePath, bool OnDisk);
+internal sealed record IndustryApp(string Name, string Category, string ExePath, bool OnDisk, string? ProductId);
 
 internal static class IndustryCatalog
 {
-    private sealed record Product(string Name, string Category, string Names, string? PathHint = null)
-    {
-        public string[] Executables { get; } = Names.Split('|');
-    }
-
-    private const string Automation = "工控自动化";
-    private const string Design = "工程设计";
-    private const string Simulation = "仿真计算";
-    private const string Electronics = "电子电气";
-    private const string Geospatial = "地理信息";
-    private const string Media = "图形影视";
-    private const string Audio = "音频制作";
-    private const string Analytics = "数据分析";
-
-    private static readonly Product[] Products =
-    [
-        new("TIA Portal", Automation, "Siemens.Automation.Portal.exe"),
-        new("SIMATIC STEP 7", Automation, "s7tgtopx.exe"),
-        new("SIMATIC WinCC", Automation, "WinCCExplorer.exe"),
-        new("CODESYS", Automation, "CODESYS.exe"),
-        new("TwinCAT XAE", Automation, "TcXaeShell.exe"),
-        new("Studio 5000 Logix Designer", Automation, "LogixDesigner.exe|RSLogix5000.exe"),
-        new("GX Works", Automation, "GXW3.exe|GXW2.exe"),
-        new("CX-Programmer", Automation, "CX-P.exe"),
-        new("LabVIEW", Automation, "LabVIEW.exe"),
-        new("AutoCAD", Design, "acad.exe|acadlt.exe"),
-        new("Autodesk Revit", Design, "Revit.exe"),
-        new("Autodesk Inventor", Design, "Inventor.exe"),
-        new("SOLIDWORKS", Design, "SLDWORKS.exe"),
-        new("Siemens NX", Design, "ugraf.exe"),
-        new("Solid Edge", Design, "Edge.exe", "Solid Edge"),
-        new("PTC Creo", Design, "parametric.exe", "Creo"),
-        new("CATIA", Design, "CNEXT.exe"),
-        new("FreeCAD", Design, "FreeCAD.exe"),
-        new("Rhinoceros", Design, "Rhino.exe"),
-        new("SketchUp", Design, "SketchUp.exe"),
-        new("Tekla Structures", Design, "TeklaStructures.exe"),
-        new("ANSYS Workbench", Simulation, "RunWB2.exe"),
-        new("ANSYS SpaceClaim", Simulation, "SpaceClaim.exe"),
-        new("COMSOL Multiphysics", Simulation, "comsol.exe"),
-        new("MATLAB", Simulation, "MATLAB.exe"),
-        new("EPLAN", Electronics, "EPLAN.exe|W3u.exe", "EPLAN"),
-        new("Altium Designer", Electronics, "X2.exe|AltiumDesigner.exe", "Altium"),
-        new("KiCad", Electronics, "kicad.exe"),
-        new("KiCad PCB Editor", Electronics, "pcbnew.exe"),
-        new("KiCad Schematic Editor", Electronics, "eeschema.exe"),
-        new("LTspice", Electronics, "LTspice.exe|XVIIx64.exe"),
-        new("ArcGIS Pro", Geospatial, "ArcGISPro.exe"),
-        new("ArcMap", Geospatial, "ArcMap.exe"),
-        new("QGIS", Geospatial, "qgis-bin.exe|qgis-ltr-bin.exe"),
-        new("Global Mapper", Geospatial, "GlobalMapper.exe"),
-        new("Adobe Photoshop", Media, "Photoshop.exe"),
-        new("Adobe Illustrator", Media, "Illustrator.exe"),
-        new("Adobe InDesign", Media, "InDesign.exe"),
-        new("Adobe Premiere Pro", Media, "Adobe Premiere Pro.exe"),
-        new("Adobe After Effects", Media, "AfterFX.exe"),
-        new("DaVinci Resolve", Media, "Resolve.exe", "DaVinci Resolve"),
-        new("Blender", Media, "blender.exe"),
-        new("Autodesk 3ds Max", Media, "3dsmax.exe"),
-        new("Autodesk Maya", Media, "maya.exe"),
-        new("Cinema 4D", Media, "Cinema 4D.exe"),
-        new("REAPER", Audio, "reaper.exe"),
-        new("Pro Tools", Audio, "ProTools.exe"),
-        new("Audacity", Audio, "Audacity.exe"),
-        new("RStudio", Analytics, "rstudio.exe"),
-        new("Origin", Analytics, "Origin64.exe", "OriginLab"),
-        new("Power BI Desktop", Analytics, "PBIDesktop.exe"),
-        new("Tableau", Analytics, "tableau.exe"),
-        new("IBM SPSS Statistics", Analytics, "stats.exe", "SPSS"),
-        new("Stata", Analytics, "StataMP-64.exe|StataSE-64.exe|StataBE-64.exe")
-    ];
-
-    private static readonly Dictionary<string, Product> ByImage = Products
-        .SelectMany(product => product.Executables.Select(name => (name, product)))
-        .ToDictionary(item => item.name, item => item.product, StringComparer.OrdinalIgnoreCase);
-
     private static readonly HashSet<string> SystemImages = new(StringComparer.OrdinalIgnoreCase)
     {
         "explorer.exe", "FileExplorer.exe", "ShellExperienceHost.exe", "StartMenuExperienceHost.exe",
@@ -103,7 +26,9 @@ internal static class IndustryCatalog
         "Dassault Systemes", "PTC", "Robert McNeel & Associates", "Trimble", "SketchUp",
         "ANSYS Inc", "COMSOL", "MATLAB", "EPLAN", "Altium", "KiCad", "LTC", "ArcGIS", "ESRI",
         "Adobe", "Blackmagic Design", "Blender Foundation", "Maxon", "REAPER (x64)", "Avid",
-        "Audacity", "RStudio", "OriginLab", "Microsoft Power BI Desktop", "Tableau", "IBM"
+        "Audacity", "RStudio", "OriginLab", "Microsoft Power BI Desktop", "Tableau", "IBM",
+        "Microsoft Office", "Kingsoft", "WPS Office", "ONLYOFFICE", "CAXA", "ZWSOFT", "Graphisoft",
+        "Steinberg", "Corel", "LINDO Systems", "Blue Marble Geo", "Maple", "Wolfram Research"
     ];
 
     private static readonly EnumerationOptions FilesHere = new()
@@ -114,7 +39,7 @@ internal static class IndustryCatalog
 
     internal static string? ProductName(string path) => MatchImage(path)?.Name;
 
-    internal static IReadOnlyList<IndustryApp> Scan(IReadOnlyList<AppReference> configured, CancellationToken stop)
+    internal static IReadOnlyList<IndustryApp> Scan(CancellationToken stop)
     {
         var items = new Dictionary<string, IndustryApp>(StringComparer.OrdinalIgnoreCase);
         var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -126,7 +51,7 @@ internal static class IndustryCatalog
             if (path is null || items.ContainsKey(path) || MatchImage(path, evidence) is not { } product ||
                 !File.Exists(path))
                 return;
-            items[path] = new IndustryApp(product.Name, product.Category, path, OnDisk: true);
+            items[path] = new IndustryApp(product.Name, product.Category, path, OnDisk: true, product.Id);
         }
 
         // Registry values and shortcuts are read as data. No discovered command is launched.
@@ -141,7 +66,7 @@ internal static class IndustryCatalog
                 {
                     foreach (string name in applications.GetSubKeyNames())
                     {
-                        if (!ByImage.ContainsKey(name))
+                        if (ProductLibrary.ByImage(name) is null)
                             continue;
                         using var key = applications.OpenSubKey(name);
                         AddKnown(key?.GetValue(null) as string);
@@ -168,14 +93,29 @@ internal static class IndustryCatalog
             }
         }
 
-        ReadShortcuts(AddKnown, stop);
-        foreach (var process in ProcessCatalog.ScanNamed(ByImage.Keys))
+        ReadShortcuts((candidate, title) =>
+        {
+            AddKnown(candidate, title);
+            // Products without a stable image name need an explicitly named editor shortcut.
+            if (title is null || LocalExecutable(candidate) is not { } path || items.ContainsKey(path) ||
+                !File.Exists(path) || IsSystemProgram(path))
+                return;
+            var named = ProductLibrary.All.FirstOrDefault(product => product.Images.Length == 0 &&
+                (title.Equals(product.Name, StringComparison.OrdinalIgnoreCase) ||
+                 title.StartsWith(product.Name + " ", StringComparison.OrdinalIgnoreCase)));
+            if (named is not null)
+                items[path] = new(named.Name, named.Category, path, true, named.Id);
+        }, stop);
+        foreach (var process in ProcessCatalog.ScanMatching(name => ProductLibrary.ByImage(name + ".exe") is not null))
             AddKnown(process.ExePath);
 
-        foreach (Environment.SpecialFolder rootFolder in new[] {
-            Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 })
+        string localApps = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (LocalDirectory(Path.Combine(localApps, "Kingsoft")) is { } kingsoft)
+            installedRoots.Add(kingsoft);
+        foreach (string location in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), Path.Combine(localApps, "Programs") })
         {
-            if (LocalDirectory(Environment.GetFolderPath(rootFolder)) is not { } root)
+            if (LocalDirectory(location) is not { } root)
                 continue;
             var subfolders = Items(root, "*", directories: true);
             foreach (string folder in subfolders)
@@ -187,17 +127,6 @@ internal static class IndustryCatalog
         }
 
         ScanInstallDirectories(installedRoots, folders, AddKnown, stop);
-
-        foreach (var app in configured)
-        {
-            if (IsSystemProgram(app.ExePath) || items.ContainsKey(app.ExePath))
-                continue;
-            var product = MatchImage(app.ExePath);
-            string name = product?.Name ?? (string.IsNullOrWhiteSpace(app.Name)
-                ? Path.GetFileNameWithoutExtension(app.ExePath) : app.Name);
-            items[app.ExePath] = new IndustryApp(name, product?.Category ?? "已添加", app.ExePath,
-                LocalExecutable(app.ExePath) is { } path && File.Exists(path));
-        }
 
         return items.Values.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(item => item.ExePath, StringComparer.OrdinalIgnoreCase).ToList();
@@ -220,7 +149,7 @@ internal static class IndustryCatalog
                 visited++;
                 foreach (string file in Items(directory, "*.exe", directories: false))
                     add(file, null);
-                if (depth < 4)
+                if (depth < 5)
                 {
                     foreach (string subfolder in Items(directory, "*", directories: true))
                         pending.Enqueue((subfolder, depth + 1));
@@ -240,20 +169,26 @@ internal static class IndustryCatalog
         }
     }
 
-    private static Product? MatchImage(string path, string? evidence = null)
+    internal static CatalogProduct? MatchImage(string path, string? evidence = null)
     {
-        if (!ByImage.TryGetValue(Path.GetFileName(path), out var product))
+        string image = Path.GetFileName(path);
+        var product = ProductLibrary.ByImage(image);
+        if (product is null)
             return null;
-        var hint = product.PathHint;
-        if (hint is null || path.Contains(hint, StringComparison.OrdinalIgnoreCase) ||
-            evidence?.Contains(hint, StringComparison.OrdinalIgnoreCase) == true)
+        if (image.Equals("et.exe", StringComparison.OrdinalIgnoreCase) &&
+            !new[] { "Kingsoft", "WPS", "金山" }.Any(token => path.Contains(token, StringComparison.OrdinalIgnoreCase) ||
+                evidence?.Contains(token, StringComparison.OrdinalIgnoreCase) == true))
+            return null;
+        if (product.Hints.Length == 0 || product.Hints.Any(hint =>
+            path.Contains(hint, StringComparison.OrdinalIgnoreCase) ||
+            evidence?.Contains(hint, StringComparison.OrdinalIgnoreCase) == true))
             return product;
         return null;
     }
 
-    private static bool IsProductLabel(string name) =>
-        Products.Any(product => name.Contains(product.Name, StringComparison.OrdinalIgnoreCase) ||
-            (product.PathHint is { Length: > 3 } hint && name.Contains(hint, StringComparison.OrdinalIgnoreCase)));
+    private static bool IsProductLabel(string name) => ProductLibrary.All.Any(product =>
+        name.Contains(product.Name, StringComparison.OrdinalIgnoreCase) || product.Aliases.Any(alias =>
+            alias.Length >= 5 && name.Contains(alias, StringComparison.OrdinalIgnoreCase)));
 
     private static string? LocalExecutable(string? value)
     {
@@ -327,8 +262,6 @@ internal static class IndustryCatalog
                 {
                     stop.ThrowIfCancellationRequested();
                     string title = Path.GetFileNameWithoutExtension(file);
-                    if (!IsProductLabel(title))
-                        continue;
                     object? link = null;
                     try
                     {

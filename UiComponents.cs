@@ -62,6 +62,7 @@ internal sealed class SlidingSwitch : CheckBox
     private double _position;
     private double _from;
     private long _started;
+    private bool _partial;
 
     internal SlidingSwitch(string label, bool isOn)
     {
@@ -87,6 +88,8 @@ internal sealed class SlidingSwitch : CheckBox
 
     protected override void OnCheckedChanged(EventArgs e)
     {
+        if (_partial) AccessibleDescription = null;
+        _partial = false;
         if (Visible && IsHandleCreated && Theme.Motion)
         {
             _from = _position;
@@ -100,6 +103,14 @@ internal sealed class SlidingSwitch : CheckBox
         }
         Invalidate();
         base.OnCheckedChanged(e);
+    }
+
+    internal void ShowPartial()
+    {
+        _partial = true;
+        _position = .5;
+        AccessibleDescription = "部分安装路径已开启，点击对全部路径开启。";
+        Invalidate();
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -117,6 +128,13 @@ internal sealed class SlidingSwitch : CheckBox
             TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
             TextFormatFlags.NoPrefix | TextFormatFlags.PreserveGraphicsClipping);
         Theme.Switch(e.Graphics, track, _position, Enabled);
+        if (_partial)
+        {
+            using var dash = new Pen(Theme.Accent, Theme.Px(2, DeviceDpi));
+            int x = track.Left + track.Width / 2;
+            int y = track.Top + track.Height / 2;
+            e.Graphics.DrawLine(dash, x - 3, y, x + 3, y);
+        }
         if (Focused && ShowFocusCues)
             ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(track, Theme.Px(3, DeviceDpi), Theme.Px(3, DeviceDpi)));
     }
@@ -126,92 +144,6 @@ internal sealed class SlidingSwitch : CheckBox
         if (disposing)
             _animation.Dispose();
         base.Dispose(disposing);
-    }
-}
-
-internal sealed class RulesGrid : DataGridView
-{
-    private readonly Dictionary<(int Column, int Row), long> _motions = new();
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 16 };
-
-    internal RulesGrid()
-    {
-        DoubleBuffered = true;
-        _timer.Tick += (_, _) =>
-        {
-            long now = Environment.TickCount64;
-            foreach (var (key, started) in _motions.ToArray())
-            {
-                if (now - started >= 150)
-                    _motions.Remove(key);
-                if (key.Row < Rows.Count)
-                    InvalidateCell(key.Column, key.Row);
-            }
-            if (_motions.Count == 0)
-                _timer.Stop();
-        };
-    }
-
-    internal void Animate(int col, int row)
-    {
-        if (!Theme.Motion)
-            return;
-        _motions[(col, row)] = Environment.TickCount64;
-        _timer.Start();
-    }
-
-    internal void ResetMotions()
-    {
-        _motions.Clear();
-        _timer.Stop();
-    }
-
-    internal double ValueFor(int col, int row, bool on)
-    {
-        if (!_motions.TryGetValue((col, row), out long started))
-            return on ? 1 : 0;
-        double progress = Theme.Ease((Environment.TickCount64 - started) / 150d);
-        return on ? progress : 1 - progress;
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-            _timer.Dispose();
-        base.Dispose(disposing);
-    }
-}
-
-internal sealed class SwitchCell : DataGridViewCheckBoxCell
-{
-    protected override Rectangle GetContentBounds(Graphics graphics, DataGridViewCellStyle cellStyle, int rowIndex)
-    {
-        if (DataGridView is null || rowIndex < 0 || ColumnIndex < 0)
-            return Rectangle.Empty;
-        return TrackBounds(new Rectangle(Point.Empty, GetSize(rowIndex)), DataGridView.DeviceDpi);
-    }
-
-    protected override void Paint(Graphics graphics, Rectangle clipBounds, Rectangle cellBounds,
-        int rowIndex, DataGridViewElementStates state, object? value, object? formattedValue, string? errorText,
-        DataGridViewCellStyle style, DataGridViewAdvancedBorderStyle borderStyle, DataGridViewPaintParts parts)
-    {
-        base.Paint(graphics, clipBounds, cellBounds, rowIndex, state, value, formattedValue, errorText,
-            style, borderStyle, parts & ~DataGridViewPaintParts.ContentForeground);
-        if ((parts & DataGridViewPaintParts.ContentForeground) == 0)
-            return;
-
-        bool on = formattedValue is true;
-        double position = DataGridView is RulesGrid grid ? grid.ValueFor(ColumnIndex, rowIndex, on) : (on ? 1 : 0);
-        Theme.Switch(graphics, TrackBounds(cellBounds, DataGridView?.DeviceDpi ?? 96), position,
-            (state & DataGridViewElementStates.ReadOnly) == 0);
-    }
-
-    private static Rectangle TrackBounds(Rectangle cell, int dpi)
-    {
-        int width = Theme.Px(34, dpi);
-        int height = Theme.Px(18, dpi);
-        return new Rectangle(cell.Left + (cell.Width - width) / 2, cell.Top + (cell.Height - height) / 2,
-            width, height);
     }
 }
 
@@ -230,7 +162,7 @@ internal sealed class NavigationRail : Panel
         BackColor = Theme.Rail;
         Margin = Padding.Empty;
         _home = new NavItem("主页", home: true);
-        _apps = new NavItem("进程与规则", home: false);
+        _apps = new NavItem("行业软件", home: false);
         Controls.AddRange([_home, _apps]);
         _home.Click += (_, _) => selectPage(false);
         _apps.Click += (_, _) => selectPage(true);

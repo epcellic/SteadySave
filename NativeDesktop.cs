@@ -31,16 +31,20 @@ internal static class ProcessCatalog
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (names.Count == 0)
             return [];
+        return ScanMatching(names.Contains);
+    }
 
-        var matches = new List<ProcessEntry>();
+    internal static IReadOnlyList<ProcessEntry> ScanMatching(Func<string, bool> matches)
+    {
+        var found = new List<ProcessEntry>();
         foreach (var process in Process.GetProcesses())
         {
             using (process)
             {
                 try
                 {
-                    if (process.Id != Environment.ProcessId && names.Contains(process.ProcessName) && InCurrentSession(process.Id))
-                        matches.Add(ReadEntry(process));
+                    if (process.Id != Environment.ProcessId && matches(process.ProcessName) && InCurrentSession(process.Id))
+                        found.Add(ReadEntry(process));
                 }
                 catch (Exception error) when (error is InvalidOperationException or Win32Exception)
                 {
@@ -48,7 +52,7 @@ internal static class ProcessCatalog
                 }
             }
         }
-        return matches;
+        return found;
     }
 
     internal static IReadOnlyList<ProcessEntry> ScanPaths(IEnumerable<string> paths)

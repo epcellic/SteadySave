@@ -9,9 +9,11 @@
     <AssemblyName>CtrlS-Save-Assistant</AssemblyName>
     <ApplicationIcon>SteadySave.ico</ApplicationIcon>
     <Product>Ctrl+S 保存助手</Product>
-    <Version>0.2.2</Version>
+    <Version>0.3.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="SteadySave.ico" LogicalName="SteadySave.ico" />
+    <EmbeddedResource Include="catalog/products.json" LogicalName="catalog.products.json" />
+    <EmbeddedResource Include="catalog/icons/*.png" LogicalName="catalog.%(Filename).png" />
   </ItemGroup>
 </Project>

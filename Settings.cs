@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace CtrlSSaveAssistant;
 
@@ -36,6 +38,9 @@ internal sealed class AppSettings
     public bool ShowNotifications { get; set; } = true;
     public bool WatchRisk { get; set; }
     public List<AppRule> Rules { get; set; } = [];
+    public Dictionary<string, string> PreferredPaths { get; set; } = new();
+    public Dictionary<string, Dictionary<RuleKind, bool>> ProductRules { get; set; } = new();
+    public List<string> ExpandedCategories { get; set; } = ["Office 办公"];
     public int? FloatingX { get; set; }
     public int? FloatingY { get; set; }
     public int FloatingWidth { get; set; } = 64;
@@ -47,11 +52,29 @@ internal sealed class AppSettings
 
 internal sealed class AppRule
 {
+    public string? ProductId { get; set; }
     public string ExePath { get; set; } = "";
     public string Name { get; set; } = "";
     public bool AutoSave { get; set; }
     public bool GuardClose { get; set; }
     public bool GuardShutdown { get; set; }
+
+    internal bool IsEnabled(RuleKind kind) => kind switch
+    {
+        RuleKind.AutoSave => AutoSave,
+        RuleKind.GuardClose => GuardClose,
+        _ => GuardShutdown
+    };
+
+    internal void Set(RuleKind kind, bool enabled)
+    {
+        switch (kind)
+        {
+            case RuleKind.AutoSave: AutoSave = enabled; break;
+            case RuleKind.GuardClose: GuardClose = enabled; break;
+            case RuleKind.GuardShutdown: GuardShutdown = enabled; break;
+        }
+    }
 }
 
 internal static class SettingsStore
@@ -61,6 +84,37 @@ internal static class SettingsStore
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CtrlSSaveAssistant");
     private static readonly string SettingsPath = Path.Combine(DirectoryPath, "settings.json");
     internal static readonly string LogPath = Path.Combine(DirectoryPath, "activity.log");
+
+    private static string CustomIconPath(string path) => Path.Combine(DirectoryPath, "icons",
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant()))) + ".png");
+
+    internal static void RememberCustomIcon(string path, Bitmap mark)
+    {
+        try
+        {
+            string file = CustomIconPath(path);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            mark.Save(file + ".tmp", System.Drawing.Imaging.ImageFormat.Png);
+            File.Move(file + ".tmp", file, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException) { }
+    }
+
+    internal static Bitmap? ReadCustomIcon(string? path)
+    {
+        if (path is null) return null;
+        try
+        {
+            string file = CustomIconPath(path);
+            if (!File.Exists(file)) return null;
+            using var image = new Bitmap(file);
+            return new Bitmap(image);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or OutOfMemoryException)
+        {
+            return null;
+        }
+    }
 
     internal static AppSettings Load()
     {
@@ -91,6 +145,9 @@ internal static class SettingsStore
                 rule is not null && !string.IsNullOrWhiteSpace(rule.ExePath) &&
                 Path.IsPathFullyQualified(rule.ExePath))
             .DistinctBy(rule => rule.ExePath, StringComparer.OrdinalIgnoreCase).ToList();
+        settings.PreferredPaths ??= new();
+        settings.ProductRules ??= new();
+        settings.ExpandedCategories ??= ["Office 办公"];
         return settings;
     }
 

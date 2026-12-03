@@ -16,10 +16,11 @@ internal sealed class AppIconCache : IDisposable
             return bitmap;
         try
         {
-            using var icon = Icon.ExtractAssociatedIcon(path);
+            using var icon = Icon.ExtractIcon(path, 0, 96) ?? Icon.ExtractAssociatedIcon(path);
             bitmap = icon?.ToBitmap();
         }
-        catch (Exception failure) when (failure is ArgumentException or IOException or System.ComponentModel.Win32Exception)
+        catch (Exception failure) when (failure is ArgumentException or IOException or UnauthorizedAccessException or
+            System.Runtime.InteropServices.ExternalException)
         {
             bitmap = null;
         }
@@ -327,8 +328,7 @@ internal sealed class SaveOrb : PassiveWindow
 
     private void SetVisibleShape()
     {
-        int minimumVisible = Math.Min(Theme.Px(22, DeviceDpi), _diameter);
-        int visibleAtEdge = Math.Clamp((int)Math.Round(_diameter * .46), minimumVisible, _diameter);
+        int visibleAtEdge = Math.Min(Theme.Px(13, DeviceDpi), _diameter);
         int depth = (int)Math.Round((_diameter - visibleAtEdge) * (1 - _revealed));
         Point translated = _edge switch
         {
@@ -383,10 +383,7 @@ internal sealed class SaveOrb : PassiveWindow
         }
 
         if (_revealed < .35 && !_dragging)
-        {
-            DrawDockBadge(g);
             return;
-        }
 
         float disk = _diameter * .64f;
         var round = new RectangleF(orb.Left + (_diameter - disk) / 2, orb.Top + (_diameter - disk) / 2, disk, disk);
@@ -405,20 +402,6 @@ internal sealed class SaveOrb : PassiveWindow
         {
             DrawSave(g, round);
         }
-    }
-
-    private void DrawDockBadge(Graphics g)
-    {
-        float x = _visibleScreen.Left - Left + _visibleScreen.Width / 2f;
-        float y = _visibleScreen.Top - Top + _visibleScreen.Height / 2f;
-        float diameter = Math.Min(Theme.Px(30, DeviceDpi), Math.Min(_visibleScreen.Width, _visibleScreen.Height) * .68f);
-        var badge = new RectangleF(x - diameter / 2, y - diameter / 2, diameter, diameter);
-        using var disc = new SolidBrush(Color.FromArgb(241, 250, 247));
-        g.FillEllipse(disc, badge);
-        if (_icon is not null)
-            g.DrawImage(_icon, RectangleF.Inflate(badge, -diameter * .16f, -diameter * .16f));
-        else
-            DrawSave(g, badge);
     }
 
     internal static void DrawCheck(Graphics g, RectangleF area, Color color, double progress)

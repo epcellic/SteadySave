@@ -93,9 +93,10 @@ internal sealed partial class MainForm
 
     private void ApplySettings()
     {
-        if (_cadence.Configure(_settings.Enabled, _settings.IntervalSeconds, _settings.CountdownSeconds))
+        bool scheduleEnabled = _settings.Enabled && ManagedRules.Any(rule => rule.AutoSave);
+        if (_cadence.Configure(scheduleEnabled, _settings.IntervalSeconds, _settings.CountdownSeconds))
             CancelCountdown();
-        _saveTimer.Enabled = _settings.Enabled && ManagedRules.Any(rule => rule.AutoSave);
+        _saveTimer.Enabled = scheduleEnabled;
         if (!_saveTimer.Enabled)
             CancelCountdown();
         _floating.ApplySettings();
@@ -174,13 +175,9 @@ internal sealed partial class MainForm
 
     private void RefreshRunningApps()
     {
-        var autoSave = ManagedRules.Where(rule => rule.AutoSave)
-            .Select(rule => rule.ExePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var matching = ProcessCatalog.ScanPaths(autoSave.Concat(ListedPaths()));
         long now = Environment.TickCount64;
-        _cadence.SyncRunning(matching.Where(process => autoSave.Contains(process.ExePath!))
-            .Select(process => process.ExePath!), now);
-        SetRunningApps(matching, now);
+        if (_appsPageShown && Visible)
+            SetRunningApps(ProcessCatalog.ScanPaths(_apps.Where(app => app.OnDisk).Select(app => app.ExePath)));
         _nextProcessRefresh = now + 2200;
     }
 
@@ -188,11 +185,6 @@ internal sealed partial class MainForm
     {
         string? path = _focusedProcess?.ExePath;
         string? name = ManagedProgramName(path);
-        if (_focusedPid == Environment.ProcessId && _lastWindow is { } previous)
-        {
-            path = previous.ExePath;
-            name = previous.Name;
-        }
         if (name is null)
             path = null;
         _floating.SetDisplay(_settings.ShowFloating ? _icons.Find(path) : null, name, _cadence.Progress(path, now));
@@ -203,8 +195,10 @@ internal sealed partial class MainForm
     {
         long now = Environment.TickCount64;
         var target = !_closePromptOpen && !_reviewOpen && !_reviewQueued ? ForegroundSaveTarget() : null;
+        if (target is not null && !NativeDesktop.ReadyForCountdown(target.Window, target.Pid))
+            target = null;
         SaveFrame frame = _cadence.Advance(target, now);
-        if (target is not null && frame.Seconds > 0 && NativeDesktop.ReadyForCountdown(target.Window, target.Pid))
+        if (target is not null && frame.Seconds > 0)
         {
             _countdownShown = true;
             _floating.Peek(true);
@@ -212,8 +206,6 @@ internal sealed partial class MainForm
         }
         else
         {
-            if (frame.Seconds > 0)
-                _cadence.Advance(null, now);
             CancelCountdown();
             if (target is not null && frame.Send)
                 SendSave(target.Window, new ProcessEntry(target.Name, target.ExePath, target.Pid), timed: true);
@@ -261,7 +253,7 @@ internal sealed partial class MainForm
 
         var process = pid > 0 && pid != Environment.ProcessId ? ProcessCatalog.Find(pid) : null;
         if (process is null || ManagedProgramName(process.ExePath) is null)
-            SetNotice("请切到行业软件的工作窗口，或先在「进程与规则」添加主程序。", attention: true);
+            SetNotice("请切到软件的工作窗口，或先在「行业软件」添加主程序。", attention: true);
         else
             SendSave(window, process);
     }
@@ -607,6 +599,8 @@ internal sealed partial class MainForm
         _floating.Dispose();
         _notice.Dispose();
         _icons.Dispose();
+        _artwork.Dispose();
+        _cardTips.Dispose();
         _scan?.Cancel();
         _tray.ContextMenuStrip?.Dispose();
         _tray.Dispose();
