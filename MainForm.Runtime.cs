@@ -102,7 +102,7 @@ internal sealed partial class MainForm
         _floating.ApplySettings();
         if (!_settings.ShowNotifications)
             _notice.HideResult();
-        RefreshRunningApps();
+        _ = RefreshRunningApps();
         UpdateOrb(Environment.TickCount64);
 
         if (_settings.WatchRisk && _risk is null)
@@ -168,17 +168,35 @@ internal sealed partial class MainForm
         CaptureForeground();
         long now = Environment.TickCount64;
         if (now >= _nextProcessRefresh)
-            RefreshRunningApps();
+            _ = RefreshRunningApps();
         CheckSaveDialogs(now);
         UpdateOrb(now);
     }
 
-    private void RefreshRunningApps()
+    private Task _runningRefresh = Task.CompletedTask;
+    private IReadOnlyList<IndustryApp>? _refreshingApps;
+
+    private Task RefreshRunningApps()
     {
-        long now = Environment.TickCount64;
-        if (_appsPageShown && Visible)
-            SetRunningApps(ProcessCatalog.ScanPaths(_apps.Where(app => app.OnDisk).Select(app => app.ExePath)));
-        _nextProcessRefresh = now + 2200;
+        _nextProcessRefresh = Environment.TickCount64 + 2200;
+        if (!_appsPageShown || !Visible) return Task.CompletedTask;
+        if (!_runningRefresh.IsCompleted && ReferenceEquals(_apps, _refreshingApps)) return _runningRefresh;
+        _refreshingApps = _apps;
+        return _runningRefresh = ReadRunningApps(_apps);
+    }
+
+    private async Task ReadRunningApps(IReadOnlyList<IndustryApp> apps)
+    {
+        try
+        {
+            var running = await Task.Run(() => ProcessCatalog.ScanPaths(apps.Where(app => app.OnDisk).Select(app => app.ExePath)));
+            if (!_exiting && !IsDisposed && ReferenceEquals(apps, _apps))
+                SetRunningApps(running);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        {
+            // Keep the last snapshot until the next poll when a process exits or is inaccessible.
+        }
     }
 
     private void UpdateOrb(long now)
@@ -187,7 +205,7 @@ internal sealed partial class MainForm
         string? name = ManagedProgramName(path);
         if (name is null)
             path = null;
-        _floating.SetDisplay(_settings.ShowFloating ? _icons.Find(path) : null, name, _cadence.Progress(path, now));
+        _floating.SetDisplay(_settings.ShowFloating ? _icons.ForDisplay(path) : null, name, _cadence.Progress(path, now));
         _floating.Peek(_countdownShown || now < _holdOrbUntil);
     }
 
@@ -595,6 +613,7 @@ internal sealed partial class MainForm
         _exiting = true;
         _saveTimer.Dispose();
         _focusTimer.Dispose();
+        _catalogFrames.Dispose();
         _risk?.Dispose();
         _floating.Dispose();
         _notice.Dispose();

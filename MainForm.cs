@@ -86,7 +86,7 @@ internal sealed partial class MainForm : Form
         if (showProcesses && !_scanned && _scan is null)
             RefreshProcessList();
         else if (showProcesses)
-            RefreshRunningApps();
+            _ = RefreshRunningApps();
     }
 
     private Control BuildHomePage()
@@ -95,32 +95,31 @@ internal sealed partial class MainForm : Form
         var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 2, RowCount = 2, Margin = Padding.Empty
+            ColumnCount = 1, RowCount = 3, Margin = Padding.Empty
         };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var title = Heading("主页", 22);
-        title.Margin = new Padding(0, 0, 0, 19);
+        title.Margin = new Padding(0, 0, 0, 14);
         layout.Controls.Add(title, 0, 0);
-        layout.SetColumnSpan(title, 2);
 
         var schedule = Card("定时保存");
-        schedule.Margin = new Padding(0, 0, 8, 0);
+        schedule.Margin = new Padding(0, 0, 0, 12);
         AddSwitch(schedule, "启用自动保存", _settings.Enabled, value => _settings.Enabled = value);
         AddScheduleEditors(schedule);
-        AddNote(schedule, "仅向当前聚焦且已启用的窗口发送 Ctrl+S。\n切换窗口后重新计时。倒计时设为 0 可关闭。");
-        var send = MakeButton("立即发送 Ctrl+S", 190, primary: true);
-        send.Margin = new Padding(0, 8, 0, 0);
-        send.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+        AddNote(schedule, "仅向当前聚焦且已启用的窗口发送 Ctrl+S。切换窗口后重新计时。倒计时设为 0 可关闭。");
+        var send = MakeButton("立即发送 Ctrl+S", 154, primary: true);
+        send.Margin = Padding.Empty;
+        send.Anchor = AnchorStyles.Left;
         send.Click += (_, _) => SaveActiveWindow();
-        AddRow(schedule, send, 55);
+        AddRow(schedule, send, 42);
         layout.Controls.Add(schedule, 0, 1);
 
         var appearance = Card("悬浮球与提醒");
-        appearance.Margin = new Padding(8, 0, 0, 0);
+        appearance.Margin = Padding.Empty;
         AddSwitch(appearance, "显示悬浮球", _settings.ShowFloating, value => _settings.ShowFloating = value);
         AddSwitch(appearance, "拖到屏幕边缘时自动收纳", _settings.DockAtEdge, value => _settings.DockAtEdge = value);
         AddNumeric(appearance, "悬浮球直径", "像素", 36, 240, _settings.FloatingWidth, value => _settings.FloatingWidth = value);
@@ -129,12 +128,8 @@ internal sealed partial class MainForm : Form
         AddSwitch(appearance, "悬浮球始终置顶", _settings.FloatingTopmost, value => _settings.FloatingTopmost = value);
         AddSwitch(appearance, "显示发送结果与保存问题", _settings.ShowNotifications, value => _settings.ShowNotifications = value);
         AddSwitch(appearance, "监测外部强制关闭命令", _settings.WatchRisk, value => _settings.WatchRisk = value);
-        _riskStatus.ForeColor = Theme.Muted;
-        _riskStatus.Dock = DockStyle.Fill;
-        _riskStatus.AutoEllipsis = true;
-        _riskStatus.TextAlign = ContentAlignment.MiddleLeft;
-        AddRow(appearance, _riskStatus, 38);
-        layout.Controls.Add(appearance, 1, 1);
+        AddNote(appearance, "", _riskStatus);
+        layout.Controls.Add(appearance, 0, 2);
         page.Controls.Add(layout);
         return page;
     }
@@ -147,7 +142,7 @@ internal sealed partial class MainForm : Form
             change(control.Checked);
             CommitSettings();
         };
-        AddRow(card, control, 43);
+        AddRow(card, control, 36);
     }
 
     private void AddNumeric(TableLayoutPanel card, string label, string unit, int min, int max, int value,
@@ -172,7 +167,7 @@ internal sealed partial class MainForm : Form
         var unit = new ComboBox
         {
             Name = "保存间隔单位", AccessibleName = "保存间隔单位", DropDownStyle = ComboBoxStyle.DropDownList,
-            Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 0, 3, 0)
+            FlatStyle = FlatStyle.Flat, BackColor = Theme.Surface
         };
         unit.Items.AddRange(["秒", "分钟", "小时"]);
         unit.SelectedIndex = (int)display;
@@ -228,7 +223,7 @@ internal sealed partial class MainForm : Form
         AccessibleName = unit.Length == 0 ? label : $"{label}（{unit}）",
         Name = label, Minimum = min, Maximum = max,
         Value = Math.Clamp(value, min, max), TextAlign = HorizontalAlignment.Center,
-        Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 0, 7, 0)
+        BorderStyle = BorderStyle.None, BackColor = Theme.Surface
     };
 
     private static Label UnitLabel(string unit) => new()
@@ -242,43 +237,56 @@ internal sealed partial class MainForm : Form
         var row = new TableLayoutPanel { ColumnCount = 3, RowCount = 1, Dock = DockStyle.Fill, Margin = Padding.Empty };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 91));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
+        Theme.SizeForDpi(row, dpi =>
+        {
+            row.ColumnStyles[1].Width = Theme.Px(89, dpi);
+            row.ColumnStyles[2].Width = Theme.Px(83, dpi);
+        });
         row.Controls.Add(new Label
         {
             Text = label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty
         }, 0, 0);
-        row.Controls.Add(number, 1, 0);
-        row.Controls.Add(unit, 2, 0);
-        AddRow(card, row, 43);
+        row.Controls.Add(new RoundedField(number) { Margin = new Padding(0, 0, 8, 0) }, 1, 0);
+        row.Controls.Add(unit is ComboBox ? new RoundedField(unit) { Margin = new Padding(0, 0, 4, 0) } : unit, 2, 0);
+        AddRow(card, row, 38);
     }
 
     private static TableLayoutPanel Card(string title)
     {
-        var card = new TableLayoutPanel
+        var card = new SettingsCard
         {
-            BackColor = Theme.Surface, Padding = new Padding(18, 15, 18, 14), ColumnCount = 1,
+            Padding = new Padding(18, 12, 18, 12), ColumnCount = 1,
             GrowStyle = TableLayoutPanelGrowStyle.AddRows, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Top
         };
         card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        AddRow(card, Heading(title, 14), 40);
+        Theme.SizeForDpi(card, dpi => card.Padding = new Padding(Theme.Px(18, dpi), Theme.Px(12, dpi),
+            Theme.Px(18, dpi), Theme.Px(12, dpi)));
+        AddRow(card, Heading(title, 14), 34);
         return card;
     }
 
     private static void AddRow(TableLayoutPanel card, Control control, int height)
     {
         int row = card.RowCount++;
-        card.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+        var style = new RowStyle(SizeType.Absolute, height);
+        card.RowStyles.Add(style);
+        Theme.SizeForDpi(card, dpi => style.Height = Theme.Px(height, dpi));
         card.Controls.Add(control, 0, row);
     }
 
-    private static void AddNote(TableLayoutPanel card, string text)
+    private static void AddNote(TableLayoutPanel card, string text, Label? note = null)
     {
-        AddRow(card, new Label
-        {
-            Text = text, Dock = DockStyle.Fill, ForeColor = Theme.Muted,
-            Margin = new Padding(0, 6, 0, 0), TextAlign = ContentAlignment.TopLeft
-        }, 86);
+        note ??= new Label();
+        note.Text = text;
+        note.ForeColor = Theme.Muted;
+        note.AutoSize = true;
+        note.Dock = DockStyle.Top;
+        note.Margin = new Padding(0, 6, 0, 6);
+        int row = card.RowCount++;
+        card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        card.Controls.Add(note, 0, row);
     }
 
     private static Label Heading(string title, float size) => new()
@@ -290,16 +298,9 @@ internal sealed partial class MainForm : Form
 
     private static Button MakeButton(string label, int width, bool primary = false)
     {
-        var button = new Button
-        {
-            Text = label, AccessibleName = label, Width = width, Height = 36, FlatStyle = FlatStyle.Flat,
-            Cursor = Cursors.Hand, ForeColor = primary ? Color.White : Theme.Accent,
-            BackColor = primary ? Theme.Accent : Theme.Surface, UseVisualStyleBackColor = false
-        };
-        button.FlatAppearance.BorderSize = primary ? 0 : 1;
-        button.FlatAppearance.BorderColor = Theme.Line;
-        button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(23, 128, 104) : Theme.Selected;
-        button.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(15, 91, 76) : Theme.Selected;
+        var button = new RoundedButton(primary ? ButtonAppearance.Primary : ButtonAppearance.Standard)
+            { Text = label, AccessibleName = label };
+        Theme.SizeForDpi(button, dpi => button.Size = new Size(Theme.Px(width, dpi), Theme.Px(34, dpi)));
         return button;
     }
 

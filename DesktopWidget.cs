@@ -7,31 +7,63 @@ internal enum DockEdge { None, Left, Right, Top, Bottom }
 internal sealed class AppIconCache : IDisposable
 {
     private readonly Dictionary<string, Bitmap?> _icons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Task<Bitmap?>> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _readers = new(2);
+    private bool _disposed;
 
-    internal Bitmap? Find(string? path)
+    internal async Task<Bitmap?> FindAsync(string path)
     {
-        if (path is null || path.StartsWith(@"\\", StringComparison.Ordinal))
+        if (_disposed || path.StartsWith(@"\\", StringComparison.Ordinal)) return null;
+        if (_icons.TryGetValue(path, out var cached)) return cached;
+        if (_pending.TryGetValue(path, out var loading)) return await loading;
+        var task = ReadInBackground(path);
+        _pending.Add(path, task);
+        try { return await task; }
+        finally { _pending.Remove(path); }
+    }
+
+    internal Bitmap? ForDisplay(string? path)
+    {
+        if (path is null || _disposed) return null;
+        if (_icons.TryGetValue(path, out var icon)) return icon;
+        if (!_pending.ContainsKey(path)) _ = FindAsync(path);
+        return null;
+    }
+
+    private async Task<Bitmap?> ReadInBackground(string path)
+    {
+        await _readers.WaitAsync();
+        try
+        {
+            if (_disposed) return null;
+            var icon = await Task.Run(() => Extract(path));
+            if (!_disposed) return _icons[path] = icon;
+            icon?.Dispose();
             return null;
-        if (_icons.TryGetValue(path, out var bitmap))
-            return bitmap;
+        }
+        finally { _readers.Release(); }
+    }
+
+    internal static Bitmap? Extract(string path)
+    {
         try
         {
             using var icon = Icon.ExtractIcon(path, 0, 96) ?? Icon.ExtractAssociatedIcon(path);
-            bitmap = icon?.ToBitmap();
+            return icon?.ToBitmap();
         }
         catch (Exception failure) when (failure is ArgumentException or IOException or UnauthorizedAccessException or
             System.Runtime.InteropServices.ExternalException)
         {
-            bitmap = null;
+            return null;
         }
-        _icons[path] = bitmap;
-        return bitmap;
     }
 
     public void Dispose()
     {
+        _disposed = true;
         foreach (var icon in _icons.Values)
             icon?.Dispose();
+        _icons.Clear();
     }
 }
 
@@ -63,6 +95,19 @@ internal sealed class SaveOrb : PassiveWindow
     private Bitmap? _icon;
     private string? _appName;
     private double? _progress;
+    private LayeredSurface? _surface;
+    private bool _shaping;
+    private bool _useRegion;
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+            if (!_useRegion) parameters.ExStyle |= 0x00080000; // WS_EX_LAYERED
+            return parameters;
+        }
+    }
 
     internal SaveOrb(AppSettings settings, Action save, Action persist, Action showSettings)
     {
@@ -94,7 +139,7 @@ internal sealed class SaveOrb : PassiveWindow
         }
 
         TopMost = _settings.FloatingTopmost;
-        Opacity = _settings.FloatingOpacity / 100d;
+        if (_useRegion) Opacity = _settings.FloatingOpacity / 100d;
         _diameter = Theme.Px(_settings.FloatingWidth, DeviceDpi);
 
         if (!_positioned)
@@ -120,6 +165,7 @@ internal sealed class SaveOrb : PassiveWindow
         _from = _revealed;
         SetVisibleShape();
         Show();
+        PresentFrame();
     }
 
     internal void SetDisplay(Bitmap? icon, string? name, double? progress)
@@ -136,7 +182,7 @@ internal sealed class SaveOrb : PassiveWindow
         if (progressChanged)
             _progress = progress;
         if (Visible && (iconChanged || progressChanged))
-            Invalidate();
+            PresentFrame();
     }
 
     internal void Peek(bool show)
@@ -154,7 +200,7 @@ internal sealed class SaveOrb : PassiveWindow
             return;
         _flashAt = Environment.TickCount64;
         _timer.Start();
-        Invalidate();
+        PresentFrame();
     }
 
     protected override void OnMouseEnter(EventArgs e)
@@ -294,7 +340,7 @@ internal sealed class SaveOrb : PassiveWindow
         {
             if (now - _flashAt > 760)
                 _flashAt = 0;
-            Invalidate();
+            PresentFrame();
         }
         if (_revealed == _to && _leaveAt == 0 && _flashAt == 0)
             _timer.Stop();
@@ -343,35 +389,77 @@ internal sealed class SaveOrb : PassiveWindow
         if (visible.IsEmpty)
             return;
         _visibleScreen = visible;
-        Bounds = visible;
-        // Windows may impose a small minimum width even for a borderless tool window.
-        // Keep those extra pixels inside the monitor and out of the hit-test region.
-        int x = Math.Min(Left, Math.Max(_workArea.Left, _workArea.Right - Width));
-        int y = Math.Min(Top, Math.Max(_workArea.Top, _workArea.Bottom - Height));
-        if (Left != x || Top != y)
-            Location = new Point(x, y);
-        _drawOffset = new Point(whole.X - Left, whole.Y - Top);
-        using var outline = new GraphicsPath();
-        outline.AddEllipse(new Rectangle(_drawOffset, whole.Size));
-        var region = new Region(outline);
-        region.Intersect(new Rectangle(visible.X - Left, visible.Y - Top, visible.Width, visible.Height));
-        Region = region;
-        Invalidate();
+        _shaping = true;
+        try
+        {
+            Bounds = visible;
+            // A borderless window can still have a minimum width. Extra pixels stay transparent.
+            int x = Math.Min(Left, Math.Max(_workArea.Left, _workArea.Right - Width));
+            int y = Math.Min(Top, Math.Max(_workArea.Top, _workArea.Bottom - Height));
+            if (Left != x || Top != y) Location = new Point(x, y);
+            _drawOffset = new Point(whole.X - Left, whole.Y - Top);
+        }
+        finally { _shaping = false; }
+        if (_useRegion) SetFallbackRegion();
+        PresentFrame();
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    protected override void OnHandleCreated(EventArgs e)
     {
-        if (_diameter <= 0)
-            return;
-        Graphics g = e.Graphics;
+        base.OnHandleCreated(e);
+        PresentFrame();
+    }
+
+    private void PresentFrame()
+    {
+        if (!IsHandleCreated || _shaping || _diameter <= 0 || _visibleScreen.IsEmpty || Width < 1 || Height < 1) return;
+        if (_useRegion) { Invalidate(); return; }
+        var size = new Size(Math.Max(Width, _diameter), Math.Max(Height, _diameter));
+        if (_surface?.Pixels.Size != size)
+        {
+            _surface?.Dispose();
+            _surface = new LayeredSurface(size);
+        }
+        using (var g = Graphics.FromImage(_surface.Pixels))
+        {
+            g.Clear(Color.Transparent);
+            g.SetClip(new Rectangle(_visibleScreen.X - Left, _visibleScreen.Y - Top, _visibleScreen.Width, _visibleScreen.Height));
+            DrawOrb(g);
+        }
+        if (!_surface.Present(Handle, Location, Size, (byte)Math.Round(_settings.FloatingOpacity * 255 / 100d)))
+        {
+            // A display driver that declines per-pixel composition can still show a clickable orb.
+            _useRegion = true;
+            BackColor = Theme.Rail;
+            SetFallbackRegion();
+            RecreateHandle();
+            Opacity = _settings.FloatingOpacity / 100d;
+            Invalidate();
+        }
+    }
+
+    private void SetFallbackRegion()
+    {
+        using var outline = new GraphicsPath();
+        outline.AddEllipse(new Rectangle(_drawOffset, new Size(_diameter, _diameter)));
+        var region = new Region(outline);
+        region.Intersect(new Rectangle(_visibleScreen.X - Left, _visibleScreen.Y - Top, _visibleScreen.Width, _visibleScreen.Height));
+        Region = region;
+    }
+
+    // Also renders the orb when Windows requests a print or thumbnail.
+    protected override void OnPaint(PaintEventArgs e) { if (_diameter > 0) DrawOrb(e.Graphics); }
+
+    private void DrawOrb(Graphics g)
+    {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        var orb = new Rectangle(_drawOffset, new Size(_diameter, _diameter));
+        var orb = new RectangleF(_drawOffset.X + .5f, _drawOffset.Y + .5f, _diameter - 1, _diameter - 1);
         using var body = new LinearGradientBrush(orb, Color.FromArgb(40, 88, 79), Theme.Rail, 62);
         g.FillEllipse(body, orb);
         float width = Math.Max(2.4f, _diameter * .061f);
         var ring = new RectangleF(orb.X + width, orb.Y + width, orb.Width - width * 2, orb.Height - width * 2);
-        using var track = new Pen(Color.FromArgb(103, 145, 135), width * .72f);
+        using var track = new Pen(Color.FromArgb(71, 111, 102), width * .72f);
         g.DrawEllipse(track, ring);
 
         double flash = _flashAt == 0 ? 0 : Math.Clamp(1 - (Environment.TickCount64 - _flashAt) / 760d, 0, 1);
@@ -387,15 +475,13 @@ internal sealed class SaveOrb : PassiveWindow
 
         float disk = _diameter * .64f;
         var round = new RectangleF(orb.Left + (_diameter - disk) / 2, orb.Top + (_diameter - disk) / 2, disk, disk);
-        using var disc = new SolidBrush(Color.FromArgb(241, 250, 247));
-        g.FillEllipse(disc, round);
         if (flash > .30)
         {
-            DrawCheck(g, round, Theme.Accent, Math.Min(1, 5 * (1 - flash)));
+            DrawCheck(g, round, Theme.Mint, Math.Min(1, 5 * (1 - flash)));
         }
         else if (_icon is not null)
         {
-            float pad = disk * .19f;
+            float pad = disk * .085f;
             g.DrawImage(_icon, RectangleF.Inflate(round, -pad, -pad));
         }
         else
@@ -427,9 +513,9 @@ internal sealed class SaveOrb : PassiveWindow
 
     private static void DrawSave(Graphics g, RectangleF area)
     {
-        float s = area.Width * .47f;
+        float s = area.Width * .57f;
         var icon = new RectangleF(area.X + (area.Width - s) / 2, area.Y + (area.Height - s) / 2, s, s);
-        using var pen = new Pen(Theme.Accent, area.Width * .055f) { LineJoin = LineJoin.Round };
+        using var pen = new Pen(Color.FromArgb(188, 246, 222), area.Width * .061f) { LineJoin = LineJoin.Round };
         g.DrawPolygon(pen, [new PointF(icon.Left, icon.Top), new PointF(icon.Right - s * .23f, icon.Top),
             new PointF(icon.Right, icon.Top + s * .23f), new PointF(icon.Right, icon.Bottom),
             new PointF(icon.Left, icon.Bottom)]);
@@ -443,6 +529,7 @@ internal sealed class SaveOrb : PassiveWindow
         {
             _timer.Dispose();
             _hint.Dispose();
+            _surface?.Dispose();
             ContextMenuStrip?.Dispose();
         }
         base.Dispose(disposing);

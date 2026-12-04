@@ -83,7 +83,7 @@ internal abstract class ReviewDialog : Form
 
     protected Button AddButton(string label, DialogResult result)
     {
-        var button = new Button
+        var button = new RoundedButton()
         {
             Text = label, AutoSize = true, Height = 34,
             MinimumSize = new Size(80, 34), DialogResult = result, Padding = new Padding(6, 0, 6, 0)

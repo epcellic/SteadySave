@@ -17,6 +17,14 @@ internal static class Theme
 
     internal static bool Motion => SystemInformation.IsMenuAnimationEnabled;
     internal static int Px(int value, int dpi) => (int)Math.Round(value * dpi / 96d);
+
+    internal static void SizeForDpi(Control control, Action<int> resize)
+    {
+        void Apply(object? sender, EventArgs e) => resize(control.DeviceDpi);
+        control.HandleCreated += Apply;
+        control.DpiChangedAfterParent += Apply;
+        resize(control.DeviceDpi);
+    }
     internal static double Ease(double t) => 1 - Math.Pow(1 - Math.Clamp(t, 0, 1), 3);
     internal static Color Mix(Color a, Color b, double ratio) => Color.FromArgb(
         (int)(a.R + (b.R - a.R) * Math.Clamp(ratio, 0, 1)),
@@ -151,11 +159,6 @@ internal sealed class NavigationRail : Panel
 {
     private readonly NavItem _home;
     private readonly NavItem _apps;
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 16 };
-    private long _started;
-    private long _leaveAt;
-    private int _from;
-    private bool _expanded;
 
     internal NavigationRail(Action<bool> selectPage)
     {
@@ -166,66 +169,17 @@ internal sealed class NavigationRail : Panel
         Controls.AddRange([_home, _apps]);
         _home.Click += (_, _) => selectPage(false);
         _apps.Click += (_, _) => selectPage(true);
-        foreach (Control child in new Control[] { this, _home, _apps })
-        {
-            child.MouseEnter += (_, _) => Open();
-            child.MouseLeave += (_, _) =>
-            {
-                _leaveAt = Environment.TickCount64 + 140;
-                _timer.Start();
-            };
-        }
-
-        _timer.Tick += (_, _) => Step();
         Resize += (_, _) => LayoutItems();
-        DpiChangedAfterParent += (_, _) => { Width = TargetWidth; LayoutItems(); };
+        DpiChangedAfterParent += (_, _) => { Width = CollapsedWidth; LayoutItems(); };
         Width = CollapsedWidth;
     }
 
     internal int CollapsedWidth => Theme.Px(64, DeviceDpi);
-    private int TargetWidth => _expanded ? Theme.Px(184, DeviceDpi) : CollapsedWidth;
 
     internal void SetPage(bool apps)
     {
         _home.SetSelected(!apps);
         _apps.SetSelected(apps);
-    }
-
-    private void Open()
-    {
-        _leaveAt = 0;
-        SetExpanded(true);
-    }
-
-    private void SetExpanded(bool expanded)
-    {
-        if (_expanded == expanded)
-            return;
-        _expanded = expanded;
-        _started = Environment.TickCount64;
-        _from = Width;
-        if (Theme.Motion)
-            _timer.Start();
-        else
-            Width = TargetWidth;
-    }
-
-    private void Step()
-    {
-        long now = Environment.TickCount64;
-        if (_leaveAt != 0 && now >= _leaveAt)
-        {
-            _leaveAt = 0;
-            if (!RectangleToScreen(ClientRectangle).Contains(MousePosition))
-                SetExpanded(false);
-        }
-        if (Width != TargetWidth)
-        {
-            double t = (now - _started) / 175d;
-            Width = t >= 1 ? TargetWidth : _from + (int)Math.Round((TargetWidth - _from) * Theme.Ease(t));
-        }
-        if (_leaveAt == 0 && Width == TargetWidth)
-            _timer.Stop();
     }
 
     private void LayoutItems()
@@ -236,13 +190,6 @@ internal sealed class NavigationRail : Panel
         _apps.SetBounds(margin, Theme.Px(80, DeviceDpi), Math.Max(1, Width - 2 * margin), height);
     }
 
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-            _timer.Dispose();
-        base.Dispose(disposing);
-    }
-
     private sealed class NavItem : Button
     {
         private readonly bool _home;
@@ -251,7 +198,6 @@ internal sealed class NavigationRail : Panel
 
         internal NavItem(string label, bool home)
         {
-            Text = label;
             AccessibleName = label;
             _home = home;
             Cursor = Cursors.Hand;
@@ -281,7 +227,7 @@ internal sealed class NavigationRail : Panel
                 using var brush = new SolidBrush(_selected ? Theme.RailSelected : Color.FromArgb(33, 62, 61));
                 graphics.FillPath(brush, surface);
             }
-            graphics.TranslateTransform(14 * s, (Height - 20 * s) / 2);
+            graphics.TranslateTransform((Width - 20 * s) / 2, (Height - 20 * s) / 2);
             graphics.ScaleTransform(s, s);
             using (var pen = new Pen(_selected ? Theme.Mint : Color.FromArgb(211, 237, 228), 1.7f)
             {
@@ -305,11 +251,6 @@ internal sealed class NavigationRail : Panel
                 }
             }
             graphics.ResetTransform();
-            int left = Theme.Px(45, DeviceDpi);
-            if (Width >= Theme.Px(86, DeviceDpi))
-                TextRenderer.DrawText(graphics, Text, Font, new Rectangle(left, 0, Width - left - 3, Height),
-                    _selected ? Color.White : Color.FromArgb(211, 237, 228),
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             if (Focused && ShowFocusCues)
                 ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(ClientRectangle, -3, -3), Color.White, Theme.Rail);
         }

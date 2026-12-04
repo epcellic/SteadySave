@@ -6,10 +6,13 @@ namespace CtrlSSaveAssistant;
 internal sealed partial class MainForm
 {
     private readonly Panel _catalogScroll = new() { AutoScroll = true, Dock = DockStyle.Fill, Margin = Padding.Empty };
-    private readonly Panel _sheet = new();
+    private readonly CatalogPanel _sheet = new();
     private readonly ToolTip _cardTips = new();
     private readonly CatalogArtwork _artwork = new();
-    private readonly List<(CategoryHeader Header, List<ProductCard> Cards)> _sections = [];
+    private readonly List<CatalogSection> _sections = [];
+    private readonly System.Windows.Forms.Timer _catalogFrames = new() { Interval = 15 };
+    private int _catalogWidth;
+    private bool _layingOutCatalog;
     private readonly HashSet<string> _foldedCards = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _foldedSearchGroups = new();
     private IReadOnlyList<IndustryApp> _detected = [];
@@ -35,12 +38,20 @@ internal sealed partial class MainForm
         commands.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         commands.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
         commands.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 102));
+        Theme.SizeForDpi(commands, dpi =>
+        {
+            commands.ColumnStyles[1].Width = Theme.Px(107, dpi);
+            commands.ColumnStyles[2].Width = Theme.Px(103, dpi);
+            page.RowStyles[0].Height = Theme.Px(44, dpi);
+            page.RowStyles[1].Height = Theme.Px(39, dpi);
+            page.RowStyles[2].Height = Theme.Px(28, dpi);
+        });
         _processSearch.PlaceholderText = "搜索软件、分类、PID 或路径";
         _processSearch.AccessibleName = "搜索行业软件";
-        _processSearch.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        _processSearch.Margin = new Padding(0, 0, 10, 0);
+        _processSearch.BorderStyle = BorderStyle.None;
+        _processSearch.BackColor = Theme.Surface;
         _processSearch.TextChanged += (_, _) => { _foldedSearchGroups.Clear(); RenderCatalog(resetScroll: true); };
-        commands.Controls.Add(_processSearch, 0, 0);
+        commands.Controls.Add(new RoundedField(_processSearch) { Margin = new Padding(0, 0, 10, 0) }, 0, 0);
         var add = MakeButton("添加程序", 110);
         add.Dock = DockStyle.Fill;
         add.Margin = new Padding(0, 3, 7, 3);
@@ -62,6 +73,8 @@ internal sealed partial class MainForm
             AutoEllipsis = true
         }, 0, 2);
         _catalogScroll.Controls.Add(_sheet);
+        _catalogFrames.Tick += (_, _) => AdvanceCatalog();
+        _catalogScroll.VisibleChanged += (_, _) => { if (_catalogScroll.Visible) _catalogFrames.Start(); };
         _catalogScroll.Resize += (_, _) => LayoutCatalog();
         _catalogScroll.DpiChangedAfterParent += (_, _) => LayoutCatalog();
         page.Controls.Add(_catalogScroll, 0, 3);
@@ -140,7 +153,7 @@ internal sealed partial class MainForm
             _detected = found;
             _scanned = true;
             RebuildCatalog();
-            RefreshRunningApps();
+            await RefreshRunningApps();
         }
         catch (OperationCanceledException) when (scan.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception)
@@ -228,6 +241,7 @@ internal sealed partial class MainForm
     {
         int scroll = resetScroll ? 0 : -_catalogScroll.AutoScrollPosition.Y;
         string term = _processSearch.Text.Trim();
+        _catalogFrames.Stop();
         _catalogScroll.SuspendLayout();
         _sheet.SuspendLayout();
         try
@@ -240,38 +254,12 @@ internal sealed partial class MainForm
             {
                 bool expanded = term.Length == 0 ? _settings.ExpandedCategories.Contains(group.Key)
                     : !_foldedSearchGroups.Contains(group.Key);
-                var header = new CategoryHeader(group.Key, group.Count(item => item.Available), group.Count(), expanded);
-                header.Click += (_, _) =>
-                {
-                    if (term.Length == 0)
-                    {
-                        if (expanded) _settings.ExpandedCategories.Remove(group.Key);
-                        else _settings.ExpandedCategories.Add(group.Key);
-                        SaveSettings();
-                    }
-                    else if (expanded) _foldedSearchGroups.Add(group.Key);
-                    else _foldedSearchGroups.Remove(group.Key);
-                    RenderCatalog();
-                    _sections.Find(section => section.Header.Text == group.Key).Header?.Focus();
-                };
-                _sheet.Controls.Add(header);
-                var cards = new List<ProductCard>();
-                _sections.Add((header, cards));
-                if (!expanded) continue;
-                foreach (var item in group)
-                {
-                    var card = new ProductCard(item, _artwork.For(item, _icons), kind => CurrentRule(item, kind),
-                        _foldedCards.Contains(item.Key), _cardTips, () => ChooseExecutable(item), () => Launch(item),
-                        button => ShowPaths(item, button), folded =>
-                        {
-                            if (folded) _foldedCards.Add(item.Key);
-                            else _foldedCards.Remove(item.Key);
-                            LayoutCatalog();
-                        }, (kind, on) => ChangeRule(item, kind, on));
-                    card.RefreshStatus(Pids(item));
-                    cards.Add(card);
-                    _sheet.Controls.Add(card);
-                }
+                var section = new CatalogSection(group.Key, group.ToArray(), expanded);
+                section.Header.Click += (_, _) => ToggleSection(section);
+                section.Header.TabIndex = _sections.Count * 2;
+                section.Body.TabIndex = section.Header.TabIndex + 1;
+                _sections.Add(section);
+                _sheet.Controls.AddRange([section.Header, section.Body]);
             }
             LayoutCatalog();
         }
@@ -281,37 +269,110 @@ internal sealed partial class MainForm
             _catalogScroll.ResumeLayout(true);
         }
         _catalogScroll.AutoScrollPosition = new Point(0, scroll);
+        _catalogFrames.Start();
         UpdateCatalogSummary();
+    }
+
+    private void ToggleSection(CatalogSection section)
+    {
+        section.Toggle();
+        string name = section.Header.Text;
+        if (_processSearch.Text.Trim().Length == 0)
+        {
+            if (section.Header.Expanded) _settings.ExpandedCategories.Add(name);
+            else _settings.ExpandedCategories.Remove(name);
+            SaveSettings();
+        }
+        else if (section.Header.Expanded) _foldedSearchGroups.Remove(name);
+        else _foldedSearchGroups.Add(name);
+        PlaceSections();
+        _catalogFrames.Start();
     }
 
     private void LayoutCatalog()
     {
-        if (_sections.Count == 0) { _sheet.Size = Size.Empty; return; }
-        int u(int x) => Theme.Px(x, _catalogScroll.DeviceDpi);
-        int width = Math.Max(1, _catalogScroll.Width - SystemInformation.VerticalScrollBarWidth - u(3));
-        int gap = u(9);
-        int columns = Math.Clamp((width + gap) / (u(182) + gap), 1, 5);
-        int room = Math.Max(columns, width - (columns - 1) * gap);
-        int y = 0;
-        foreach (var (header, cards) in _sections)
+        if (_layingOutCatalog) return;
+        _layingOutCatalog = true;
+        try
         {
-            header.SetBounds(0, y, width, u(39));
-            y += u(39) + gap;
-            for (int start = 0; start < cards.Count; start += columns)
+            int dpi = _catalogScroll.DeviceDpi;
+            _catalogWidth = Math.Max(1, _catalogScroll.Width - SystemInformation.VerticalScrollBarWidth - Theme.Px(3, dpi));
+            foreach (var section in _sections)
+                section.Measure(_catalogWidth, dpi, _foldedCards);
+            PlaceSections();
+        }
+        finally { _layingOutCatalog = false; }
+    }
+
+    private void PlaceSections()
+    {
+        int headerHeight = Theme.Px(39, _catalogScroll.DeviceDpi);
+        int gap = Theme.Px(9, _catalogScroll.DeviceDpi);
+        int y = 0;
+        _sheet.SuspendLayout();
+        foreach (var section in _sections)
+        {
+            section.Header.SetBounds(0, y, _catalogWidth, headerHeight);
+            y += headerHeight + gap;
+            int height = (int)Math.Round(section.FullHeight * section.Fraction);
+            section.Body.SetBounds(0, y, _catalogWidth, height);
+            section.Body.Visible = height > 0;
+            y += height;
+        }
+        _sheet.Size = new Size(_catalogWidth, y);
+        _sheet.ResumeLayout(false);
+    }
+
+    private void AdvanceCatalog()
+    {
+        if (!Visible || !_appsPageShown) { _catalogFrames.Stop(); return; }
+        long now = Environment.TickCount64;
+        if (_sections.Any(section => section.Moving))
+        {
+            foreach (var section in _sections) section.Advance(now);
+            PlaceSections();
+        }
+        // Prioritize groups on screen. Yield to input and painting between batches of native controls.
+        int top = -_catalogScroll.AutoScrollPosition.Y;
+        int bottom = top + _catalogScroll.ClientSize.Height;
+        long started = Stopwatch.GetTimestamp();
+        foreach (var section in _sections.Where(s => s.Header.Expanded && s.Cards.Count < s.Items.Length)
+            .OrderBy(s => s.Body.Top > bottom || s.Body.Top + s.FullHeight < top))
+        {
+            while (section.Cards.Count < section.Items.Length)
             {
-                int rowHeight = 0;
-                for (int col = 0; col < columns && start + col < cards.Count; col++)
-                {
-                    var card = cards[start + col];
-                    int height = u(card.Folded ? 65 : 162);
-                    int left = room * col / columns;
-                    card.SetBounds(left + gap * col, y, Math.Max(1, room * (col + 1) / columns - left), height);
-                    rowHeight = Math.Max(rowHeight, height);
-                }
-                y += rowHeight + gap;
+                AddProductCard(section);
+                if (Stopwatch.GetElapsedTime(started).TotalMilliseconds >= 6) return;
             }
         }
-        _sheet.Size = new Size(width, y);
+        if (!_sections.Any(section => section.Moving)) _catalogFrames.Stop();
+    }
+
+    private void AddProductCard(CatalogSection section)
+    {
+        int index = section.Cards.Count;
+        var item = section.Items[index];
+        var card = new ProductCard(item, _artwork.For(item), kind => CurrentRule(item, kind),
+            _foldedCards.Contains(item.Key), _cardTips, () => ChooseExecutable(item), () => Launch(item),
+            button => ShowPaths(item, button), folded =>
+            {
+                if (folded) _foldedCards.Add(item.Key);
+                else _foldedCards.Remove(item.Key);
+                section.Measure(_catalogWidth, _catalogScroll.DeviceDpi, _foldedCards);
+                PlaceSections();
+            }, (kind, on) => ChangeRule(item, kind, on));
+        card.TabIndex = index;
+        card.Bounds = section.Slots[index];
+        card.RefreshStatus(Pids(item));
+        section.Cards.Add(card);
+        section.Body.Controls.Add(card);
+        if (item.Selected is { OnDisk: true } app) SetLocalLogo(card, app.ExePath);
+    }
+
+    private async void SetLocalLogo(ProductCard card, string path)
+    {
+        var mark = await _icons.FindAsync(path);
+        if (mark is not null && !card.IsDisposed && !_exiting) card.SetLogo(mark);
     }
 
     private void UpdateCatalogSummary()
@@ -420,8 +481,11 @@ internal sealed partial class MainForm
         }
         if (product is not null)
             _settings.PreferredPaths[product.Id] = path;
-        else if (_icons.Find(path) is { } localIcon)
-            SettingsStore.RememberCustomIcon(path, localIcon);
+        else
+        {
+            using var localIcon = AppIconCache.Extract(path);
+            if (localIcon is not null) SettingsStore.RememberCustomIcon(path, localIcon);
+        }
         string category = product?.Category ?? ProductLibrary.Custom;
         if (!_settings.ExpandedCategories.Contains(category))
             _settings.ExpandedCategories.Add(category);

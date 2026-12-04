@@ -13,10 +13,8 @@ internal sealed class CatalogArtwork : IDisposable
 {
     private readonly Dictionary<(string, bool), Bitmap> _marks = new();
 
-    internal Bitmap For(CatalogItem item, AppIconCache local)
+    internal Bitmap For(CatalogItem item)
     {
-        if (item.Selected is { OnDisk: true } app && local.Find(app.ExePath) is { } icon)
-            return icon;
         var key = (item.Key, item.Available);
         if (_marks.TryGetValue(key, out var cached))
             return cached;
@@ -50,13 +48,20 @@ internal sealed class CategoryHeader : Button
 {
     private static readonly Font HeadingFont = new("Microsoft YaHei UI", 10.5f, FontStyle.Bold);
     private readonly string _count;
-    internal bool Expanded { get; }
+    internal bool Expanded { get; private set; }
+
+    internal void SetExpanded(bool value)
+    {
+        Expanded = value;
+        AccessibleDescription = value ? "已展开" : "已折叠";
+        Invalidate();
+    }
 
     internal CategoryHeader(string name, int installed, int total, bool expanded)
     {
         Text = name;
         _count = $"已安装 {installed} / {total}";
-        Expanded = expanded;
+        SetExpanded(expanded);
         AccessibleName = $"{name}，{_count}，展开或折叠";
         Cursor = Cursors.Hand;
         FlatStyle = FlatStyle.Flat;
@@ -181,24 +186,11 @@ internal sealed class ProductCard : Panel
         }
     }
 
-    private static Button ActionButton(string accessibleName)
+    private static Button ActionButton(string accessibleName) => new RoundedButton(ButtonAppearance.Quiet)
     {
-        var button = new Button
-        {
-            AccessibleName = accessibleName,
-            FlatStyle = FlatStyle.Flat,
-            UseVisualStyleBackColor = false,
-            BackColor = Theme.Surface,
-            ForeColor = Theme.Muted,
-            Cursor = Cursors.Hand,
-            Font = ActionFont,
-            Padding = Padding.Empty,
-            Margin = Padding.Empty
-        };
-        button.FlatAppearance.BorderSize = 0;
-        button.FlatAppearance.MouseOverBackColor = Theme.Selected;
-        return button;
-    }
+        AccessibleName = accessibleName, ForeColor = Theme.Muted, Font = ActionFont,
+        Padding = Padding.Empty, Margin = Padding.Empty
+    };
 
     private void UpdateFold()
     {
@@ -206,6 +198,8 @@ internal sealed class ProductCard : Panel
         foreach (var toggle in _switches)
             toggle.Visible = !Folded;
     }
+
+    internal void SetLogo(Bitmap mark) => _logo.BackgroundImage = mark;
 
     internal void RefreshStatus(IEnumerable<int> running)
     {
